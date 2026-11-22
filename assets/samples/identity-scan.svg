@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="794" height="1123" viewBox="0 0 794 1123">
+<rect width="794" height="1123" fill="#fff"/><rect width="794" height="76" fill="#103b3d"/>
+<g font-family="Arial,sans-serif" fill="#1a2b3d"><text x="50" y="48" fill="#fff" font-size="21" font-weight="bold">PRINTING KIOSK / SAMPLE DOCUMENT</text>
+<text x="50" y="136" font-size="32" font-weight="bold">Identity card - front</text><text x="50" y="169" fill="#667580" font-size="16">Fictional details for print preview only</text>
+<rect x="50" y="220" width="694" height="380" rx="12" fill="#fafaf7" stroke="#b4bfc4"/><path d="M62 220H732Q744 220 744 232V242H50V232Q50 220 62 220" fill="#f28a36"/>
+<text x="80" y="288" font-size="27" font-weight="bold">SAMPLE IDENTITY CARD</text><text x="80" y="316" font-size="15" fill="#b62729">NOT GOVERNMENT ISSUED</text>
+<rect x="80" y="345" width="130" height="175" fill="#d8e2e6"/><circle cx="145" cy="396" r="31" fill="#7d929d"/><ellipse cx="145" cy="483" rx="47" ry="40" fill="#7d929d"/>
+<text x="243" y="377" font-size="23" font-weight="bold">AARAV SAMPLE</text><text x="243" y="421" font-size="19">Date of birth: 01 Jan 1995</text><text x="243" y="456" font-size="19">Gender: Male</text><text x="243" y="507" font-size="27" font-weight="bold">XXXX XXXX XXXX</text>
+<rect x="50" y="583" width="694" height="17" fill="#27835b"/>
+<text x="92" y="748" font-size="48" fill="#c45745" font-weight="bold">SAMPLE / NOT VALID</text><text x="50" y="808" fill="#667580" font-size="17">This document cannot be used as identity or address proof.</text>
+<text x="50" y="1040" font-size="17" fill="#667580">Printing Kiosk - simulated scan</text></g></svg>

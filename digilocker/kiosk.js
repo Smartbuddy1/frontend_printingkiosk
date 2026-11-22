@@ -82,8 +82,8 @@
         } else {
           const pdfjs = await import("../assets/vendor/pdfjs/pdf.min.mjs");
           pdfjs.GlobalWorkerOptions.workerSrc = new URL("./assets/vendor/pdfjs/pdf.worker.min.mjs",document.baseURI).href;
-          const pdf = await pdfjs.getDocument({url:record.previewUrl,enableXfa:true}).promise;
-          try { await (await pdf.getPage(1)).getOperatorList(); } finally { await pdf.destroy(); }
+          const loadingTask = pdfjs.getDocument({data:new Uint8Array(await file.arrayBuffer()),enableXfa:true});
+          try { const pdf = await loadingTask.promise; await (await pdf.getPage(1)).getOperatorList(); } finally { await loadingTask.destroy(); }
         }
         const pageError = await enforceUploadPageLimit(record);
         if (pageError) throw new Error("PAGE_LIMIT");
@@ -124,6 +124,7 @@
         let prepared;
         try { prepared = await prepare(data.files, epoch); }
         catch (error) {
+          console.warn("DigiLocker preview could not open:", error.name, error.message);
           if (epoch !== generation) return;
           if (message) throw error;
           resetCustomer(); redraw(); void refreshPrinterStatus(); return;
@@ -156,7 +157,6 @@
     if (!kioskPermitted()) return;
     const service = serviceId ? services.find(s => s.id === serviceId && isLocker(s) && serviceAvailableForKiosk(s)) : serviceDefinition(); if (!service || !normalService() || !printerReadyForCustomerFlow()) return;
     cancel(); const epoch = generation;
-    if (typeof cancelCustomerUpload === "function") cancelCustomerUpload();
     clearCurrentFile(); stopUploadPolling(); stopPaymentPolling();
     state.selectedService = service.id; applyServicePrintDefaults(service); state.step = 1; state.activeJobId = null;
     state.paymentStatus = "Pending"; state.paymentError = ""; state.printError = "";

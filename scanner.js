@@ -50,12 +50,11 @@ async function sampleScan(signal) {
   const canvas = document.createElement('canvas');
   canvas.width = 794; canvas.height = 1123;
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 794, 1123);
-  ctx.fillStyle = '#0d9488'; ctx.fillRect(65, 70, 65, 7);
-  ctx.fillStyle = '#18334e'; ctx.font = 'bold 36px sans-serif'; ctx.fillText('Sample scanned document', 65, 140);
-  ctx.font = '22px sans-serif'; ctx.fillText(`Page ${jobFiles().length + 1} · Printing Kiosk preview`, 65, 190);
-  ctx.fillStyle = '#64748b'; ctx.fillText('This is a simulated scan, not your original.', 65, 260);
-  for (let y = 330; y < 850; y += 46) { ctx.fillStyle = '#dce4eb'; ctx.fillRect(65, y, y % 3 ? 660 : 440, 9); }
+  const sample = new Image();
+  sample.src = './assets/samples/identity-scan.svg';
+  await sample.decode();
+  if (signal.aborted) throw new Error('Scan cancelled.');
+  ctx.drawImage(sample, 0, 0, canvas.width, canvas.height);
   return new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
 }
 async function captureScanPage() {

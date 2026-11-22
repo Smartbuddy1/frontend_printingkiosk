@@ -10,7 +10,7 @@ function appOverlay(source, { preview = false, hosted = false } = {}) {
   if (!hosted) result = once(result, "const DEMO_KIOSK_MODE =", `const DEMO_KIOSK_MODE = ${preview ? "true" : "false"};\nconst digilockerOriginalDemoSetting =`, "explicit preview mode");
   result = once(result,
     "  return services.filter((service) => serviceAvailableForKiosk(service));",
-    "  const available = services.filter((service) => serviceAvailableForKiosk(service)); if (!available.some((service) => isDigiLockerService(service)) && window.DigilockerUI?.serviceAvailable()) available.push(window.DigilockerUI.serviceDefinition()); return available;",
+    `  const available = services.filter((service) => serviceAvailableForKiosk(service)); if (!available.some((service) => isDigiLockerService(service)) && window.DigilockerUI?.serviceAvailable()) { const locker = window.DigilockerUI.serviceDefinition(); ${preview ? "if (locker && !services.some(service => service.id === locker.id)) services.push(locker); " : ""}available.push(locker); } return available;`,
     "DigiLocker service card visibility");
   result = once(result,
     "function renderAdditionalPremiumServiceCard(service, index, printerReady, serviceBlockStatus = null) {",
@@ -19,7 +19,7 @@ function appOverlay(source, { preview = false, hosted = false } = {}) {
   result = once(result, "function resetCustomer() {", "function digilockerOriginalResetCustomer() {", "reset");
   result = once(result, "function clearCurrentFile() {", "function digilockerOriginalClearCurrentFile() {", "clear documents");
   result = once(result, "async function startLocalPrintJob() {", "async function digilockerOriginalStartLocalPrintJob() {", "print entry");
-  result = result.includes("function localPrintRequest(file, jobId)") ?
+  result = result.includes("function localPrintRequest(") ?
     once(result, "    jobId, fileName: file.name, pageCount:", "    ...window.DigilockerUI?.printOptions(file),\n    jobId, fileName: file.name, pageCount:", "print options") :
     once(result, "const printBody = {", "const printBody = {\n        ...window.DigilockerUI?.printOptions(file),", "print options");
   if (preview) result = once(result, "function paymentQrMarkup(paymentUrl) {", "function paymentQrMarkup(paymentUrl) {\n  if (window.DigilockerUI) return window.DigilockerUI.mockPaymentMarkup();", "local mock payment");

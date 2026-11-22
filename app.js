@@ -523,7 +523,8 @@ const CUSTOMER_CLEAN_TRANSLATIONS = {
     "Payment Successful!": "भुगतान सफल!",
     "Payment Confirmed": "भुगतान पुष्टि हुआ",
     "Please wait while we send your document to the printer": "दस्तावेज़ प्रिंटर को भेजते समय कृपया इंतज़ार करें",
-    "Print job in progress": "प्रिंट कार्य चालू है",
+    "Almost ready": "बस थोड़ा इंतज़ार",
+    "All done": "काम पूरा हुआ",
     "Printing Your Document": "आपका दस्तावेज़ प्रिंट हो रहा है",
     "Please stay near the kiosk while your pages are printing.": "पेज प्रिंट होते समय कृपया कियोस्क के पास रहें.",
     "Sending pages to printer...": "पेज प्रिंटर को भेजे जा रहे हैं...",
@@ -686,7 +687,8 @@ const CUSTOMER_CLEAN_TRANSLATIONS = {
     "Payment Successful!": "पेमेंट यशस्वी!",
     "Payment Confirmed": "पेमेंट पुष्टी झाले",
     "Please wait while we send your document to the printer": "दस्तऐवज प्रिंटरकडे पाठवत असताना कृपया थांबा",
-    "Print job in progress": "प्रिंट काम चालू आहे",
+    "Almost ready": "आणखी थोडा वेळ",
+    "All done": "काम पूर्ण झाले",
     "Printing Your Document": "तुमचा दस्तऐवज प्रिंट होत आहे",
     "Please stay near the kiosk while your pages are printing.": "पाने प्रिंट होत असताना कृपया कियोस्कजवळ थांबा.",
     "Sending pages to printer...": "पाने प्रिंटरकडे पाठवली जात आहेत...",
@@ -3732,7 +3734,8 @@ function colorSelectionSupported() {
 }
 
 function sheetsNeededForFiles(files) {
-  return files.reduce((total, file) => total + Math.max(1, Number(file.pages) || 1), 0);
+  const pages = files.reduce((total, file) => total + selectedPagesForRange(state.settings.range, Math.max(1, Number(file.pages) || 1)).length, 0);
+  return state.settings.sides === "duplex" ? Math.ceil(pages / 2) : pages;
 }
 
 function requiredSheetsForJob() {
@@ -5827,12 +5830,12 @@ async function startFreePrintJob() {
   startLocalPrintJob();
 }
 
-function localPrintRequest(file, jobId) {
+function localPrintRequest(file, jobId, settings = state.settings) {
   const body = {
     jobId, fileName: file.name, pageCount: Math.max(1, Number(file.pages) || 1),
-    copies: state.settings.copies, colorMode: state.settings.colorMode,
-    paperSize: state.settings.paperSize, sides: state.settings.sides,
-    orientation: state.settings.orientation, pageRange: state.settings.range,
+    copies: settings.copies, colorMode: settings.colorMode,
+    paperSize: settings.paperSize, sides: settings.sides,
+    orientation: settings.orientation, pageRange: settings.range,
     templateId: file.templateId || "", templateKind: file.templateKind || "",
     templateTitle: file.templateTitle || file.source || "",
     templateDescription: file.templateDescription || "",
@@ -5844,12 +5847,12 @@ function localPrintRequest(file, jobId) {
   return body;
 }
 
-async function sendLocalPrintBatch(files, jobId) {
+async function sendLocalPrintBatch(files, jobId, documents = files.map((file, index) => localPrintRequest(file, `${jobId}-${index + 1}`))) {
   const endpoint = `${LOCAL_AGENT_URL}/local/print-batch`;
   // A single submission is idempotent by batch ID. Polling only observes it;
   // it never triggers or gates the next document's printer submission.
   const response = await fetch(endpoint, {method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({jobId, documents: files.map((file, index) => localPrintRequest(file, `${jobId}-${index + 1}`))})});
+    body: JSON.stringify({jobId, documents})});
   let payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(payload.error || "Please install the updated kiosk setup to print multiple documents.");
   const deadline = Date.now() + 30 * 60 * 1000;
@@ -5872,6 +5875,9 @@ async function startLocalPrintJob() {
   if (typeof isScanService === 'function' && isScanService() && state.paymentStatus !== 'Success') return;
   const files = jobFiles();
   const baseJobId = currentJobId();
+  // Freeze every ticket before rendering or awaiting printer/network activity.
+  const settings = { ...state.settings };
+  const printRequests = files.map((file, index) => localPrintRequest(file, files.length === 1 ? baseJobId : `${baseJobId}-${index + 1}`, settings));
 
   if (DEMO_KIOSK_MODE) {
     const documentCount = files.length || 1;
@@ -5920,8 +5926,24 @@ async function startLocalPrintJob() {
 
     const printFailures = [];
     let printedCount = 0;
-    const useBatch = files.length > 1 && files.every(file => !localPrintRequest(file, baseJobId).digilockerTransient);
-    const batchJobs = useBatch ? await sendLocalPrintBatch(files, baseJobId) : null;
+    const combineDuplex = files.length > 1 && settings.sides === "duplex";
+    const useBatch = !combineDuplex && files.length > 1 && printRequests.every(request => !request.digilockerTransient);
+    let batchJobs;
+    if (combineDuplex) {
+      const { mergeDuplexRequests } = await import("./assets/duplex-print.mjs");
+      const merged = await mergeDuplexRequests(printRequests, baseJobId, selectedPagesForRange);
+      if (state.activeJobId !== baseJobId) return;
+      let payload, response;
+      try {
+        response = await fetch(`${LOCAL_AGENT_URL}/local/print`, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(merged)});
+        payload = await response.json();
+      } finally { merged.fileContentBase64 = ""; }
+      if (state.activeJobId !== baseJobId) return;
+      if (!response.ok || payload.job?.status !== "completed") throw new Error(payload.error || payload.job?.errorMessage || "Duplex print completion could not be confirmed. Ask staff before retrying.");
+      batchJobs = printRequests.map(request => ({...payload.job, jobId:request.jobId}));
+    } else {
+      batchJobs = useBatch ? await sendLocalPrintBatch(files, baseJobId, printRequests) : null;
+    }
 
     for (let index = 0; index < files.length; index += 1) {
       if (state.activeJobId !== baseJobId) return;
@@ -5942,7 +5964,7 @@ async function startLocalPrintJob() {
         continue;
       }
 
-      const printBody = localPrintRequest(file, files.length === 1 ? baseJobId : `${baseJobId}-${index + 1}`);
+      const printBody = printRequests[index];
 
       try {
         const response = batchJobs ? null : await fetch(`${LOCAL_AGENT_URL}/local/print`, {
@@ -6428,6 +6450,9 @@ function customerInactivityScreenKey() {
     if (state.printError && state.paymentStatus === "Success") return "paidFailure";
     return "error";
   }
+  // Printing and the receipt have their own completion/home flow, including
+  // after private document buffers have been erased.
+  if (state.step === 4) return "";
 
   if (state.step === 1 || (state.step > 1 && !jobFiles().length)) {
     return isFormTemplateService() ? "governmentFormsList" : "uploadQr";
@@ -7493,6 +7518,9 @@ function renderStepItemNmc(step, index) {
 function renderCustomerStep() {
   if (state.step === 1 && isDigiLockerService(selectedService())) return renderDigiLockerUnavailable();
   if (state.step === 0 || !state.selectedService) return renderServicesStepNmc();
+  // DigiLocker erases document buffers after printing; the receipt must remain
+  // visible even though there are no files left to preview or upload.
+  if (state.step === 4 && state.thankYouPhase === "thankyou" && state.printProgress === 5 && !state.printError && state.paymentStatus === "Success") return renderThankYouStep();
   if (typeof isScanService === 'function' && isScanService() && (state.step === 1 || (state.step > 1 && !jobFiles().length))) return renderScanStep();
   if (state.step > 1 && !jobFiles().length) return isFormTemplateService() ? renderFormTemplateStep() : renderUploadStep();
   if (state.step === 1) return isFormTemplateService() ? renderFormTemplateStep() : renderUploadStep();
@@ -7975,6 +8003,7 @@ function renderUploadStep() {
           </div>
           <div class="qr-transfer-actions">
             <button class="ghost-button" data-action="prev-step">Back</button>
+            ${DEMO_KIOSK_MODE ? '<a class="ghost-button" href="/assets/samples/index.html" target="_blank" rel="noopener">Sample documents</a>' : ""}
           </div>
         </div>
         <div class="qr-only-upload-panel">
@@ -9278,7 +9307,7 @@ function renderThankYouPrinting() {
     <div class="tq-phase tq-phase-in tq-printing-scene">
       <div class="tq-printing-full">
         <div class="tq-printing-copy">
-          <span class="tq-printing-eyebrow">${stillPrinting ? "Print job in progress" : "Print job complete"}</span>
+          <span class="tq-printing-eyebrow">${stillPrinting ? "Almost ready" : "All done"}</span>
           <h1 class="tq-title">${escapeHtml(heading)}</h1>
           <p class="tq-subtitle">${escapeHtml(subtitle)}</p>
         </div>
