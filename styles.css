@@ -17345,3 +17345,145 @@ body.admin-mode *,
 #app .preview-stage > .preview-grid { grid-row: 2; grid-column: 1; }
 .customer-idle-notice button:focus-visible {outline:3px solid #2563eb;outline-offset:2px}
 @media(max-width:600px){.customer-idle-notice{font-size:12px;gap:8px}.customer-idle-notice button{font-size:12px}}
+
+/* Mini PC: one document, with separate document and PDF page navigation. */
+#app .kiosk-single-document { grid-template-rows: auto auto minmax(0, 1fr) !important; }
+#app .kiosk-single-document:not(:has(.kiosk-document-nav)) { grid-template-rows: auto minmax(0, 1fr) !important; }
+#app .kiosk-single-document .preview-document-head { position: relative; }
+#app .kiosk-document-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; }
+#app .kiosk-document-nav button, #app .kiosk-delete-document { min-height: 40px; padding: 8px 14px; border: 1px solid #cbd5e1; border-radius: 8px; background: white; color: #1e293b; font-weight: 700; cursor: pointer; }
+#app .kiosk-delete-document { color: #dc2626; margin-left: auto; flex-shrink: 0; }
+#app .kiosk-single-document button:disabled { opacity: .45; cursor: not-allowed; }
+
+/* Keep the original customer header/footer; expand only the document panel. */
+#app .customer-shell .preview-stage:has(.kiosk-single-document) { grid-template-rows: minmax(0, 1fr) !important; gap: 0 !important; }
+#app .preview-stage:has(.kiosk-single-document) > .preview-grid { grid-row: 1 !important; }
+#app .customer-shell .preview-stage .kiosk-single-document { grid-template-rows: auto minmax(0, 1fr) auto !important; padding: 6px !important; }
+#app .customer-shell .preview-stage .kiosk-single-document:not(:has(.kiosk-document-nav)) { grid-template-rows: auto minmax(0, 1fr) !important; }
+
+/* Preview-only presentation: inactivity deadlines continue to run unchanged. */
+#app .preview-stage:has(.kiosk-single-document) > .customer-idle-notice { display: none !important; }
+#app .compact-preview-header { padding-right: 16px !important; }
+#app .preview-fullscreen-toggle { position: absolute; right: 10px; top: 10px; z-index: 80; min-width: 40px; height: 40px; border: 1px solid #b9cce8; border-radius: 8px; background: white; color: #075cff; font-size: 24px; cursor: pointer; }
+#app .customer-shell .preview-stage .kiosk-single-document.is-preview-fullscreen { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100dvh !important; max-height: none !important; z-index: 1000 !important; background: #f6f9ff !important; margin: 0 !important; padding: 8px !important; }
+#app .is-preview-fullscreen .preview-fullscreen-toggle { font-size: 16px; padding: 4px 12px; }
+
+/* Document popup: dim the kiosk behind a bounded preview window. */
+#app .customer-shell .preview-stage .kiosk-single-document.is-preview-fullscreen {
+  inset: 3vh 3vw !important; width: 94vw !important; height: 94dvh !important;
+  border-radius: 14px !important;
+  box-shadow: 0 0 0 100vmax rgba(7, 18, 40, .68), 0 18px 60px rgba(0, 0, 0, .3) !important;
+}
+#app .is-preview-fullscreen .preview-fullscreen-toggle { font-size: 24px; width: 40px; padding: 0; }
+
+/* Expanded popup follows the paper ratio instead of stretching across the screen. */
+#app .customer-shell .preview-stage .kiosk-single-document.is-preview-fullscreen {
+  --popup-paper-ratio: .7071;
+  inset: 50% auto auto 50% !important;
+  transform: translate(-50%, -50%);
+  width: min(94vw, calc((94dvh - 110px) * var(--popup-paper-ratio) + 24px)) !important;
+  height: 94dvh !important;
+  padding: 6px !important;
+}
+#app .kiosk-single-document.is-preview-fullscreen:has(.paper-letter) { --popup-paper-ratio: .7727; }
+#app .kiosk-single-document.is-preview-fullscreen:has(.paper-legal) { --popup-paper-ratio: .6071; }
+#app .kiosk-single-document.is-preview-fullscreen:has(.orientation-landscape) { --popup-paper-ratio: 1.4142; }
+#app .kiosk-single-document.is-preview-fullscreen:has(.paper-letter.orientation-landscape) { --popup-paper-ratio: 1.2941; }
+#app .kiosk-single-document.is-preview-fullscreen:has(.paper-legal.orientation-landscape) { --popup-paper-ratio: 1.6471; }
+#app .customer-shell .preview-stage .is-preview-fullscreen .preview-workspace {
+  grid-template-columns: minmax(0, 1fr) !important;
+  padding: 0 0 34px !important; background: white !important;
+}
+#app .is-preview-fullscreen .preview-toolbar { display: none !important; }
+#app .is-preview-fullscreen .preview-document-head { padding: 0 42px 4px 0 !important; }
+#app .is-preview-fullscreen .ready-pill { display: none !important; }
+#app .is-preview-fullscreen .preview-fullscreen-toggle { position: fixed; top: 8px; right: 8px; }
+#app .is-preview-fullscreen .preview-file-summary { min-width: 0; }
+#app .is-preview-fullscreen .preview-file-summary strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Compact document navigation; the bottom page control already shows page count. */
+#app .kiosk-single-document .preview-document-head > .preview-page-count { display: none !important; }
+#app .kiosk-single-document .kiosk-document-nav { justify-content: center; gap: 12px; }
+#app .kiosk-single-document .kiosk-document-nav button { min-height: 34px; height: 34px; padding: 5px 14px; font-size: 13px; width: auto; min-width: 86px; }
+
+#app .forms-v2-card-footer .forms-page-count {
+  display: inline-flex; align-items: center; flex: 0 0 auto;
+  margin-right: auto; padding: 3px 9px; border-radius: 6px;
+  background: #edf4ff; color: #315685; font-size: 12px;
+  font-weight: 600; line-height: 1.4; white-space: nowrap;
+}
+
+#app .kiosk-single-document .preview-page-nav { width: auto !important; min-width: 250px; }
+#app .kiosk-single-document .preview-page-nav button { width: auto !important; min-width: 70px; padding: 4px 10px; font-size: 12px; }
+
+/* Hide the forms-list timeout notice visually; inactivity logic stays active. */
+#app .customer-shell.forms-list-shell .customer-idle-notice { display: none !important; }
+
+#app .customer-shell .kiosk-single-document .preview-page-nav button {
+  background: #0866ff !important; color: #fff !important;
+  border: 1px solid #0866ff !important; border-radius: 6px;
+  font-weight: 400 !important; font-size: 13px !important;
+  min-height: 30px; padding: 4px 12px;
+}
+#app .customer-shell .kiosk-single-document .preview-page-nav button:disabled {
+  background: #dce9ff !important; color: #6684ae !important;
+  border-color: #dce9ff !important; opacity: 1 !important;
+}
+#app .customer-shell .kiosk-single-document .preview-page-nav strong { font-weight: 400 !important; }
+
+/* Refined document heading, scoped to the Mini PC preview. */
+#app .customer-shell .kiosk-single-document .preview-document-head {
+  padding: 10px 12px !important;
+  margin-bottom: 6px;
+  border-bottom: 1px solid #e8eef6;
+  background: #fff;
+  gap: 12px !important;
+}
+#app .customer-shell .kiosk-single-document .preview-file-summary {
+  display: flex; align-items: center; gap: 12px !important;
+  min-width: 0; flex: 1;
+  font-family: "Segoe UI", "Nirmala UI", Arial, sans-serif !important;
+}
+#app .customer-shell .kiosk-single-document .preview-file-summary > strong {
+  font-family: "Segoe UI", "Nirmala UI", Arial, sans-serif !important;
+  font-size: clamp(17px, 1.45vw, 23px) !important;
+  font-weight: 600 !important; line-height: 1.35 !important;
+  letter-spacing: -.25px; color: #18324f !important;
+  min-width: 0; overflow-wrap: anywhere;
+}
+#app .customer-shell .kiosk-single-document .ready-pill {
+  font-family: "Segoe UI", Arial, sans-serif !important;
+  font-size: 11px !important; font-weight: 500 !important;
+  line-height: 1.3; white-space: nowrap; flex-shrink: 0;
+  color: #187453 !important; background: #effaf4 !important;
+  border: 1px solid #d4eddf !important; border-radius: 8px !important;
+  padding: 5px 9px !important; min-height: 28px !important;
+  box-shadow: none !important;
+}
+
+#app .scan-stage > .customer-idle-notice { display: none !important; }
+
+#app .preview-delete-icon { position:absolute; top:10px; right:58px; z-index:80; width:36px; min-width:36px; height:36px; min-height:36px; padding:0; display:grid; place-items:center; margin:0; border-radius:8px; }
+#app .is-preview-fullscreen .preview-delete-icon { position:fixed; top:8px; right:56px; }
+.delete-document-confirmation { border:1px solid #dce4ef; border-radius:16px; padding:24px; width:min(340px,85vw); color:#19304e; box-shadow:0 20px 70px #07152d55; }
+.delete-document-confirmation::backdrop { background:rgba(8,20,40,.55); }
+.delete-document-confirmation h2 { margin:0 0 8px; font-size:21px; }
+.delete-document-confirmation > div { display:flex; justify-content:flex-end; gap:12px; margin-top:22px; }
+.delete-document-confirmation button { min-height:40px; padding:8px 18px; border:1px solid #d6e0ef; border-radius:8px; background:white; color:#23405e; cursor:pointer; }
+.delete-document-confirmation [data-answer=yes] { background:#dc2626; border-color:#dc2626; color:white; }
+
+#app .customer-shell .preview-control-actions .scan-add-action {
+  grid-column: 1 / -1 !important; grid-row: 1 !important; order: -1;
+  width: 100%; min-height: 44px; display: flex; align-items: center;
+  justify-content: center; gap: 8px; margin-bottom: 4px;
+  border: 1px solid #bed5ff; border-radius: 9px;
+  background: #edf4ff; color: #145acb; font-size: 15px; font-weight: 500;
+}
+#app .customer-shell .preview-control-actions:has(.scan-add-action) > [data-action=prev-step],
+#app .customer-shell .preview-control-actions:has(.scan-add-action) > [data-action=next-step] { grid-row: 2 !important; }
+
+#app .preview-rotate-button { position:absolute; top:10px; right:102px; z-index:80; min-height:36px; padding:6px 10px; border:1px solid #c7dafa; border-radius:8px; color:#075fff; background:white; font:400 13px "Segoe UI",sans-serif; cursor:pointer; }
+#app .preview-rotation-message { position:absolute; top:52px; right:12px; z-index:80; background:white; color:#25466a; font-size:12px; }
+#app .is-preview-fullscreen .preview-rotate-button { position:fixed; top:8px; right:100px; }
+
+#app .preview-toolbar .preview-rotate-button { position:static; min-width:0; width:28px; padding:0; font-size:24px; }

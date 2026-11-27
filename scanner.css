@@ -88,3 +88,93 @@
   .scanner-paper { transform: translateY(15px); }
   .scanner-beam { opacity: 0; }
 }
+
+.scan-capture-overlay { position:fixed; inset:0; z-index:2000; background:rgba(10,25,48,.5); display:grid; place-items:center; }
+.scan-capture-dialog { width:min(480px,90vw); padding:24px; border-radius:18px; background:white; text-align:center; box-shadow:0 20px 60px #14243d55; }
+.is-scanning .feeder-sheet { animation:feed-document 1.6s ease-in-out infinite; }
+@keyframes feed-document { from { transform:translateY(-12px); opacity:1; } to { transform:translateY(80px); opacity:.15; } }
+@media(prefers-reduced-motion:reduce) { .is-scanning .feeder-sheet { animation:none; } }
+
+.scan-source-options { display:flex; flex-wrap:wrap; gap:10px; margin:16px 0; }
+.scan-source-options button[aria-pressed="true"] { background:#e5f1ff; border:2px solid #087df0; color:#0756ad; }
+.scan-start-button { min-height:52px; margin:8px 0; }
+.hp-feeder-art { max-height: 330px; }
+.is-scanning .hp-adf-sheet { animation: hp-adf-feed 2.2s ease-in-out infinite; }
+@keyframes hp-adf-feed { 0%,15% { transform:translate(0,0); opacity:1; } 80% { transform:translate(-105px,15px); opacity:1; } 95%,100% { transform:translate(-120px,17px); opacity:0; } }
+@media(prefers-reduced-motion:reduce) { .is-scanning .hp-adf-sheet { animation:none; } }
+
+.scan-heading .scan-home-button { flex:0 0 auto; min-height:44px; padding:10px 18px; border:1px solid #cbdcf3; border-radius:10px; background:white; color:#1455ba; font:500 15px "Segoe UI",Arial,sans-serif; cursor:pointer; }
+
+/* Scan entry proportions follow the supplied 1721 x 914 reference. */
+#app .customer-shell:has(.scan-reference-layout) > .main,
+#app .customer-shell:has(.scan-reference-layout) .customer-layout,
+#app .customer-shell:has(.scan-reference-layout) .content {
+  width:100% !important; max-width:none !important; margin:0 !important;
+  padding:0 !important; background:transparent !important; border:0 !important;
+  box-shadow:none !important; overflow:visible !important; min-height:0 !important;
+}
+#app .customer-shell .stage.scan-reference-layout {
+  box-sizing:border-box; display:grid; grid-template-columns:1.24fr 1fr;
+  grid-template-rows:minmax(0,1fr); gap:3.6vw; width:calc(100% - 4.65vw) !important; max-width:none !important;
+  height:67.8vh !important; min-height:0 !important; margin:3.3vh auto 0 !important;
+  padding:2.2vh 1.86vw 3.94vh !important; border:1px solid #e4edfb;
+  border-radius:24px; background:#ffffffed; align-items:stretch;
+}
+#app .scan-reference-layout, #app .scan-reference-layout * { font-family:Arial,"Segoe UI",sans-serif !important; }
+#app .scan-reference-left { display:flex; flex-direction:column; min-width:0; min-height:0; gap:2.3vh; }
+#app .scan-reference-left .scan-home-button { align-self:flex-start; min-height:5.25vh; padding:0 1.2vw; border:1px solid #c9ddff; border-radius:16px; color:#0661fa; background:#f0f6ff; font-size:1.4vw !important; font-weight:700 !important; }
+#app .scan-reference-layout .scan-guide { flex:1; min-height:0; padding:1.4vh 1vw 3.5vh; border:1px solid #d6e5ff; border-radius:26px; background:linear-gradient(135deg,#eff6ff,#e8f1ff); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1vh; }
+#app .scan-reference-layout .hp-feeder-art { flex:1; min-height:0; width:36.6vw; max-width:100%; height:auto; max-height:none; }
+#app .scan-reference-layout .scan-guide strong { font-size:1.98vw !important; line-height:1.25; font-weight:700 !important; text-align:center; color:#082158; margin:0; }
+#app .scan-reference-layout .scan-instructions { border-left:1px solid #d7e3f6; padding:1.2vh 0 0 2.9vw; margin-top:4.4vh; background:none; border-radius:0; align-self:stretch; display:block; }
+#app .scan-reference-layout .scan-instructions header { padding-bottom:4.3vh; border-bottom:1px solid #d5e4fd; margin-bottom:3vh; }
+#app .scan-reference-layout h1 { font-size:3.72vw !important; font-weight:700 !important; line-height:1.1; color:#071e55; margin:0; letter-spacing:0 !important; }
+#app .scan-reference-layout header p { font-size:1.38vw !important; font-weight:400 !important; line-height:1.4; color:#254c89; margin:0; }
+#app .scan-reference-layout h2 { display:flex; align-items:center; gap:1.3vw; font-size:1.86vw !important; font-weight:700 !important; line-height:1.3; color:#091f54; margin:0 0 1vh; }
+#app .scan-ready-icon { display:grid; place-items:center; width:3.7vw; height:3.7vw; border-radius:50%; background:#0968ff; color:white; flex-shrink:0; }
+#app .scan-reference-layout ol { list-style:none; counter-reset:scan-steps; padding:0; margin:0; display:grid; gap:1.6vh; }
+#app .scan-reference-layout li { counter-increment:scan-steps; display:flex; align-items:center; gap:1vw; font-size:1.12vw !important; font-weight:400 !important; line-height:1.4; color:#071c50; padding:0; min-height:0; }
+#app .scan-reference-layout li::before { content:counter(scan-steps); position:static; width:2.65vw; height:2.65vw; flex:0 0 2.65vw; display:grid; place-items:center; border-radius:50%; background:#e5eeff; color:#174c9c; font-size:1.3vw; font-weight:600; }
+@media(max-width:700px) {
+  #app .customer-shell .stage.scan-reference-layout { grid-template-columns:1fr; grid-template-rows:auto auto; height:auto !important; padding:20px !important; gap:20px; }
+  #app .scan-reference-layout .scan-instructions { margin:0; border-left:0; border-top:1px solid #d7e3f6; padding:20px 0 0; }
+  #app .scan-reference-layout .hp-feeder-art { width:100%; height:250px; flex:none; }
+  #app .scan-reference-layout h1 { font-size:34px !important; }
+  #app .scan-reference-layout h2, #app .scan-reference-layout .scan-guide strong { font-size:22px !important; }
+  #app .scan-reference-layout header p, #app .scan-reference-layout li, #app .scan-reference-left .scan-home-button { font-size:16px !important; }
+  #app .scan-ready-icon { width:48px; height:48px; }
+  #app .scan-reference-layout li::before { width:34px; height:34px; flex-basis:34px; font-size:18px; }
+}
+
+#app .customer-shell:has(.scan-reference-layout) .customer-layout,
+#app .customer-shell:has(.scan-reference-layout) .content { display:block !important; height:auto !important; }
+#app .customer-shell:has(.scan-reference-layout) > .standard-kiosk-topbar { height:11.6vh !important; min-height:92px !important; }
+
+@media(min-width:1000px) {
+  #app .customer-shell:has(.scan-reference-layout) > .standard-kiosk-topbar { padding-inline:2.8vw !important; }
+  #app .customer-shell:has(.scan-reference-layout) > .standard-kiosk-topbar .brand-mark { width:4.1vw !important; height:4.1vw !important; }
+  #app .customer-shell:has(.scan-reference-layout) > .standard-kiosk-topbar .brand-title { font-size:1.86vw !important; }
+  #app .customer-shell:has(.scan-reference-layout) > .standard-kiosk-topbar .brand-subtitle { font-size:1.2vw !important; }
+  #app .customer-shell:has(.scan-reference-layout) > .standard-kiosk-topbar .topbar-actions { gap:1.4vw !important; }
+  #app .customer-shell:has(.scan-reference-layout) > .standard-kiosk-topbar .nmc-kiosk-status { width:7vw !important; height:3vw !important; font-size:1.1vw !important; justify-content:center; }
+  #app .customer-shell:has(.scan-reference-layout) > .standard-kiosk-topbar .kiosk-language-control { width:18.7vw !important; height:3.7vw !important; }
+  #app .customer-shell:has(.scan-reference-layout) > .standard-kiosk-topbar .kiosk-language-button { font-size:1.1vw !important; min-height:2.5vw !important; }
+  #app .customer-shell:has(.scan-reference-layout) > .standard-kiosk-topbar .timer-widget { width:14.8vw !important; height:3.7vw !important; }
+  #app .customer-shell:has(.scan-reference-layout) > .standard-kiosk-topbar .time-text { font-size:1.3vw !important; }
+  #app .customer-shell:has(.scan-reference-layout) > .standard-kiosk-topbar .date-text { font-size:.9vw !important; }
+  #app .customer-shell.app-shell:has(.scan-reference-layout) .forms-kiosk-footer { padding-bottom:3.2vh !important; }
+  #app .customer-shell.app-shell:has(.scan-reference-layout) .forms-kiosk-footer-brand img { height:8.4vh !important; width:9vw !important; object-fit:contain; }
+  #app .customer-shell.app-shell:has(.scan-reference-layout) .powered-by-company-main { font-size:1.4vw !important; }
+  #app .customer-shell.app-shell:has(.scan-reference-layout) .powered-by-company-suffix { font-size:1.1vw !important; }
+}
+
+.scan-notice { background:#eff6ff; color:#1e40af; padding:12px; border-radius:10px; }
+.scan-notice p, .scan-error p { margin:0 0 10px; }
+.scan-notice .secondary-button, .scan-error .secondary-button { min-height:44px; }
+
+.scan-result { background:#edf8f2; color:#165538; padding:10px 14px; border-radius:10px; }
+#app .customer-shell .stage.scan-reference-layout { height:auto !important; min-height:67.8vh !important; }
+#app .scan-reference-layout .scan-instructions header { padding-bottom:2vh; margin-bottom:1.5vh; }
+
+.document-preparing { text-align:center; padding:60px 24px; }
+.orientation-review { color:#244e85; background:#eff6ff; padding:10px 14px; border-radius:10px; grid-column:1 / -1; }

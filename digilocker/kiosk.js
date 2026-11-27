@@ -200,12 +200,15 @@
     return true;
   }
   async function aroundPrint(original) {
-    if (!session || !handedOff || !jobFiles().some(f=>owned.has(f))) return original();
+    if (!handedOff || !jobFiles().some(f=>owned.has(f))) return original();
     // The existing payment code alone decides when this entry point is called.
     if (state.paymentStatus !== "Success") { fail("generic"); return; }
     const current=session, epoch=generation;
     try {
-      await request("printing",{method:"POST"}); phase="PRINTING"; progressStep=3;
+      // Documents and confirmed payment are already local. Server telemetry
+      // must never prevent local printing when the internet drops.
+      void request("printing",{method:"POST"},current).catch(()=>{});
+      clearTimers(); phase="PRINTING"; progressStep=3;
       await original();
       if(epoch !== generation)return;
       const success=state.printProgress===5 && !state.printError;
@@ -215,13 +218,24 @@
         state.step=4; state.thankYouPhase="thankyou"; state.thankYouSecondsLeft=THANK_YOU_HOME_REDIRECT_SECONDS;
         redraw(); await complete(current,"done"); return;
       }
-      active=true;phase="CLEANUP";redraw();
-      await complete(current,success?"done":"failed");
-      if(epoch !== generation)return;
-      session=null;handedOff=false;clearTimers();eraseLocal();clearCurrentFile();
-      active=true;phase=success?"DONE":"FAILED";message=success?t("deleted"):t("printFailed");redraw();
-    } catch(error) { if(epoch===generation)fail(error.message); }
+      // The original print UI owns the bounded paid-failure retry window.
+      // Remote cleanup is independent: printing again uses the local bytes.
+      session=null; clearTimers(); active=false; phase="RETRY";
+      state.step=3; redraw(); void complete(current,"failed");
+    } catch(error) {
+      if(epoch===generation) {
+        session=null; clearTimers(); active=false; phase="RETRY";
+        state.printError=t("printFailed"); state.step=3; redraw(); void complete(current,"failed");
+      }
+    }
   }
+  function adoptRecoveredFiles(files) {
+    const recovered=files.filter(file=>file.recoveryTransient);
+    if (!recovered.length) return;
+    records=recovered; records.forEach(file=>owned.add(file));
+    handedOff=true; active=false; phase="RETRY";
+  }
+
   function renderButton() {
     if (state.mode !== "customer" || !normalService() || !kioskPermitted()) return "";
     return `<button type="button" class="dl-launch" data-digilocker="start" ${printerReadyForCustomerFlow()?"":"disabled"} aria-label="Print from DigiLocker"><img src="${h(config.assetBase || "/")}assets/digilocker-official.svg" alt="DigiLocker" width="220" height="44"></button>`;
@@ -362,7 +376,7 @@
     },true);
     window.addEventListener("pagehide",cancel);
   }
-  window.DigilockerUI={start,attach,cancel,restoreCustomerState,beforeClear:()=>{if(handedOff)cancel();},isActive:()=>active,inactivityScreenKey,inactivityDeadline,render:screen,renderButton,serviceAvailable,serviceDefinition,renderServiceCard,aroundPrint,
+  window.DigilockerUI={start,attach,cancel,adoptRecoveredFiles,restoreCustomerState,beforeClear:()=>{if(handedOff)cancel();},isActive:()=>active,inactivityScreenKey,inactivityDeadline,render:screen,renderButton,serviceAvailable,serviceDefinition,renderServiceCard,aroundPrint,
     printOptions:file=>owned.has(file)?{digilockerTransient:true}:{},
     mockPaymentMarkup:()=>`<div class="dl-mock-payment"><strong>${h(t("paymentMock"))}</strong><p>${h(t("paymentMockNote"))}</p></div>`
   };

@@ -428,7 +428,7 @@ const CUSTOMER_CLEAN_TRANSLATIONS = {
     "Government of Maharashtra": "महाराष्ट्र शासन",
     "Print My Document": "मेरा दस्तावेज़ प्रिंट करें",
     "Print your PDF, Word, or photo file.": "अपनी PDF, Word या फोटो फ़ाइल प्रिंट करें.",
-    "Government Forms": "सरकारी फॉर्म",
+    "Government Forms": "Government Forms",
     "Select a ready form and print it.": "तैयार फॉर्म चुनें और प्रिंट करें.",
     "Add File": "फ़ाइल जोड़ें",
     "Use phone QR": "फोन QR इस्तेमाल करें",
@@ -592,7 +592,7 @@ const CUSTOMER_CLEAN_TRANSLATIONS = {
     "Government of Maharashtra": "महाराष्ट्र शासन",
     "Print My Document": "माझे दस्तऐवज प्रिंट करा",
     "Print your PDF, Word, or photo file.": "तुमची PDF, Word किंवा फोटो फाइल प्रिंट करा.",
-    "Government Forms": "शासकीय फॉर्म",
+    "Government Forms": "Government Forms",
     "Select a ready form and print it.": "तयार फॉर्म निवडा आणि प्रिंट करा.",
     "Add File": "फाइल जोडा",
     "Use phone QR": "फोन QR वापरा",
@@ -2112,6 +2112,7 @@ function customerTranslateText(value) {
 function localizedServiceText(service, field) {
   const suffix = state.customerLanguage === "hi" ? "Hi" : state.customerLanguage === "mr" ? "Mr" : "";
   const english = String(service?.[field] || "").trim();
+  if (field === "title" && english === "Government Forms") return english;
   if (!suffix) return english;
 
   const localized = cleanLocalizedText(service?.[`${field}${suffix}`]);
@@ -2493,8 +2494,22 @@ function formTemplateAccentColor(index = 0) {
   return FORM_THUMBNAIL_COLORS[index % FORM_THUMBNAIL_COLORS.length];
 }
 
+function formTemplateRemoteDocumentUrl(template) {
+  const source = normalizeTemplateImageUrl(template?.imageUrl || "");
+  // Admin uploads belong to this backend. Saved absolute URLs may refer to an
+  // old HTTP/admin host; use the configured API/desktop bridge for these files.
+  // Keep the saved URL intact so the agent can still match its offline cache.
+  try {
+    const url = new URL(source, BACKEND_URL + "/");
+    if (/^https?:$/.test(url.protocol) && /^\/uploads\/service-images\/[^/]+$/.test(url.pathname)) {
+      return BACKEND_URL.replace(/\/$/, "") + url.pathname + url.search;
+    }
+  } catch { /* Keep external and bundled document sources unchanged. */ }
+  return source;
+}
+
 function formTemplateDocumentUrl(template) {
-  return normalizeTemplateImageUrl(template?.imageUrl || "");
+  return template?.localImageUrl || formTemplateRemoteDocumentUrl(template);
 }
 
 function formTemplateStaticThumbnailUrl(template) {
@@ -3140,6 +3155,21 @@ function setPricingRate(serviceId, priceKey, value, kioskId = "") {
   };
 }
 
+function readStoredKioskAssignment() {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(kioskStorageKey("kioskAssignment")) || "null");
+    return saved && saved.kioskId === normalizeKioskId(KIOSK_ID) ? saved : null;
+  } catch { return null; }
+}
+
+function localCachedMediaUrl(value) {
+  try {
+    const url = new URL(value);
+    if (!/^\/local\/idle-media\/[a-f0-9]{24}$/.test(url.pathname)) return "";
+    return LOCAL_AGENT_URL.replace(/\/$/, "") + url.pathname;
+  } catch { return ""; }
+}
+
 function readStoredServices() {
   if (isAdminEntry) return [];
   try {
@@ -3253,6 +3283,10 @@ function storeConfigMeta(config = {}) {
 }
 
 services = readStoredServices();
+if (!isAdminEntry) {
+  const assignment = readStoredKioskAssignment();
+  if (assignment) state.kiosk = { ...state.kiosk, ...assignment };
+}
 state.configVersion = readStoredConfigVersion();
 statePricingBootstrap();
 if (DEMO_KIOSK_MODE) {
@@ -3519,13 +3553,67 @@ function enforceJobColorMode(file = activePreviewFile()) {
   }
 }
 
+const orientationJobs = new Map();
+function documentsPreparing() {
+  return jobFiles().some(file => file.orientationStatus === 'pending');
+}
+async function prepareDocumentOrientation(file, controller) {
+  const current = () => !controller.signal.aborted && orientationJobs.get(file) === controller && jobFiles().includes(file);
+  const deadline = setTimeout(() => controller.abort(), 60000);
+  try {
+    const {orientDocument} = await import('./assets/orient-document.mjs');
+    if (!current()) return;
+    let blob;
+    if(file.printContentBase64) {
+      const bytes = Uint8Array.from(atob(file.printContentBase64), c=>c.charCodeAt(0));
+      const mime = file.previewKind==='pdf'?'application/pdf':file.type==='PNG'?'image/png':'image/jpeg';
+      blob = new Blob([bytes],{type:mime});
+    } else {
+      const response = await fetch(file.previewUrl || file.staticPreviewUrl,{signal:controller.signal});
+      if(!response.ok)throw new Error('Document could not be loaded.');
+      blob = await response.blob();
+      if(file.previewKind==='pdf' && blob.type!=='application/pdf')blob = new Blob([blob],{type:'application/pdf'});
+    }
+    if (!current()) return;
+    const result = await orientDocument(blob, controller.signal);
+    const content = await readFileAsBase64(result.blob);
+    if (!current()) return;
+    // Preview and local print bytes are updated together, before checkout opens.
+    revokePreviewUrl(file); file.previewUrl=URL.createObjectURL(result.blob);file.staticPreviewUrl='';
+    file.printContentBase64=content;file.orientationReport=result.report;
+    delete file.rotationOriginal;delete file.pageRotations;
+    if(result.blob.type==='image/png'){file.type='PNG';file.name=file.name.replace(/\.[^.]+$/,'')+'.png';}
+    file.orientationStatus='done';
+  } catch {
+    if(orientationJobs.get(file)===controller && jobFiles().includes(file)) {
+      file.orientationStatus='review';file.orientationReport={uncertain:Math.max(1,file.pages||1)};
+    }
+  } finally {
+    clearTimeout(deadline);
+    if(orientationJobs.get(file)===controller){
+      orientationJobs.delete(file);
+      // A timeout must not leave checkout blocked indefinitely.
+      if(file.orientationStatus==='pending') {file.orientationStatus='review';file.orientationReport={uncertain:1};}
+      if(jobFiles().includes(file) && state.step===2){pdfPreviewRenderCache.clear();render();}
+    }
+  }
+}
 function setJobFiles(files) {
   const nextFiles = files.slice(0, MAX_FILES_PER_JOB);
+  for(const [file,controller] of orientationJobs) {
+    if(!nextFiles.includes(file)){controller.abort();orientationJobs.delete(file);if(file.orientationStatus==='pending')delete file.orientationStatus;}
+  }
   state.files = nextFiles;
   state.file = nextFiles[0] || null;
   state.previewFileIndex = 0;
   state.previewPage = 1;
   enforceJobColorMode(nextFiles[0] || null);
+  for(const file of nextFiles) {
+    if(state.paymentStatus==='Success' || file.orientationStatus || !['pdf','image'].includes(file.previewKind) || (!file.previewUrl && !file.staticPreviewUrl && !file.printContentBase64))continue;
+    if(file.previewKind==='pdf' && !file.previewUrl && !file.printContentBase64)continue;
+    const controller=new AbortController();orientationJobs.set(file,controller);file.orientationStatus='pending';
+    void prepareDocumentOrientation(file,controller);
+  }
 }
 
 function syncPdfPreviewPageCount(file, totalPages) {
@@ -3554,7 +3642,7 @@ function resolvePdfPreviewPageCount(file) {
   file.pdfPageCountResolving = true;
   import("./assets/vendor/pdfjs/pdf.min.mjs").then(async (pdfjsLib) => {
     pdfjsLib.GlobalWorkerOptions.workerSrc = "./assets/vendor/pdfjs/pdf.worker.min.mjs";
-    const pdf = await pdfjsLib.getDocument({ url: file.previewUrl, enableXfa: true }).promise;
+    const pdf = await pdfjsLib.getDocument({ url: file.previewUrl, enableXfa: true, disableRange: true, disableStream: true }).promise;
     if (syncPdfPreviewPageCount(file, pdf.numPages)) {
       render();
     }
@@ -3871,9 +3959,13 @@ function printerReadyForCustomerFlow() {
 }
 
 function customerKioskBlockStatus() {
+  if (state.offlinePaymentRecovery && !state.offlinePaymentRecovery.expired) return printerIssueStatus("payment-recovery", "Payment check pending",
+    "Checking the previous payment. Please wait and do not pay again.");
   const issue = customerPrinterBlockIssue() || state.customerPrinterNotice;
   if (issue?.tone === "checking") return issue;
-  if (!issue && !state.printerHealth?.errorMessage) return null;
+  const message = String(state.printerHealth?.errorMessage || '').trim();
+  const supplyWarning = /^(?:(?:very\s+)?low\s+(?:toner|ink)|(?:toner|ink)(?:\s+level)?(?:\s+is)?\s+(?:very\s+)?low)[.!]?$/i.test(message);
+  if (!issue && (!message || (supplyWarning && state.printerHealth?.ready))) return null;
   return printerIssueStatus(issue?.kind || "offline", "Offline", "Printer is offline. Please contact staff.");
 }
 
@@ -3983,7 +4075,8 @@ function handleCustomerPrinterIssue(issue, { resetFlow = false, recordFailure = 
   }
 
   if (resetFlow) {
-    resetCustomer();
+    if (state.paymentStatus === "Success" && jobFiles().length) state.step = 3;
+    else resetCustomer();
   }
 
   state.customerPrinterNotice = notice;
@@ -4129,7 +4222,7 @@ function createSourceFile(source) {
 }
 
 function templatePrintableText(template, serviceTitle) {
-  if (template.id === "birth-certificate") {
+  if (template.id === "birth-certificate" && !template.imageUrl) {
     return birthCertificateTemplatePlainText();
   }
 
@@ -4404,7 +4497,7 @@ function createTemplateFile(template) {
     fields: localizedFields
   };
 
-  if (template.id === "birth-certificate") {
+  if (template.id === "birth-certificate" && !template.imageUrl) {
     const html = birthCertificateTemplateHtml();
     return {
       name: `${template.id}.html`,
@@ -4435,14 +4528,16 @@ function createTemplateFile(template) {
     // on a live fetch to the remote backend for preview/print, which is what
     // was failing when the internet connection was flaky even though the
     // template list itself had already loaded. Falls straight back to the
-    // original remote imageUrl, unchanged, whenever no local copy is known.
-    const effectivePreviewUrl = template.localImageUrl || imageUrl;
+    // configured backend upload route whenever no local copy is known.
+    const remotePreviewUrl = formTemplateRemoteDocumentUrl(template);
+    const effectivePreviewUrl = template.localImageUrl || remotePreviewUrl;
     return {
       name: `${template.id}.${documentType === "pdf" ? "pdf" : "png"}`,
       type: documentType === "pdf" ? "PDF" : "PNG",
       pages: templatePageCount({ ...template, imageUrl }),
       previewKind: documentType === "pdf" ? "pdf" : "image",
       previewUrl: effectivePreviewUrl,
+      remotePreviewUrl,
       staticPreviewUrl,
       source: localizedTitle,
       serviceId: service?.id || state.selectedService || "",
@@ -4948,6 +5043,7 @@ function applyServiceConfig(payload, { rerender = true, source = "backend" } = {
       projectId: String(payload.kiosk.projectId || "").trim(),
       status: String(payload.kiosk.status || "").trim()
     };
+    try { window.localStorage.setItem(kioskStorageKey("kioskAssignment"), JSON.stringify(state.kiosk)); } catch {}
     state.clientBrand = normalizeClientBrand(payload.clientBrand || payload.kiosk.clientBrand || {});
     storeClientBrand();
     state.kioskCustomerSettings = normalizeKioskCustomerSettings(payload.kiosk.customerSettings);
@@ -5433,11 +5529,82 @@ function stopPaymentPolling() {
   }
 }
 
+function preserveOfflinePayment() {
+  if (state.offlinePaymentRecovery?.expired) clearOfflinePaymentRecovery();
+  if (state.offlinePaymentRecovery || !state.paymentOrder?.paymentId || !state.activeJobId || state.paymentStatus === "Success") return;
+  const files = jobFiles().map(file => ({...file, previewUrl: "", remotePreviewUrl: "", staticPreviewUrl: "",
+    recoveryTransient: window.DigilockerUI?.printOptions(file)?.digilockerTransient === true}));
+  state.offlinePaymentRecovery = {jobId: state.activeJobId, order: state.paymentOrder, files,
+    settings: {...state.settings}, selectedService: state.selectedService, selectedTemplate: state.selectedTemplate,
+    expiresAt: Date.now() + 15 * 60 * 1000, expired: false, busy: false};
+  state.offlinePaymentRecoveryTimer = setInterval(() => { void reconcileOfflinePayment(); }, 5000);
+}
+
+function clearOfflinePaymentRecovery() {
+  const recovery = state.offlinePaymentRecovery;
+  if (recovery) { recovery.files.forEach(file => { file.printContentBase64 = ""; file.htmlContent = ""; }); recovery.files = []; }
+  clearInterval(state.offlinePaymentRecoveryTimer);
+  state.offlinePaymentRecoveryTimer = null;
+  state.offlinePaymentRecovery = null;
+}
+
+function expireOfflinePaymentFiles() {
+  const recovery = state.offlinePaymentRecovery;
+  if (!recovery || recovery.expired || Date.now() < recovery.expiresAt) return;
+  recovery.files.forEach(file => { file.printContentBase64 = ""; file.htmlContent = ""; });
+  recovery.files = []; recovery.expired = true;
+  clearInterval(state.offlinePaymentRecoveryTimer); state.offlinePaymentRecoveryTimer = null;
+  render();
+}
+
+function settleOfflinePayment(jobId, payload) {
+  const recovery = state.offlinePaymentRecovery;
+  if (!recovery || recovery.jobId !== jobId) return false;
+  expireOfflinePaymentFiles();
+  if (payload.paymentStatus === "Payment Failed") {
+    clearOfflinePaymentRecovery(); render(); return true;
+  }
+  if (payload.paymentStatus !== "Payment Success") return true;
+  if (state.mode !== "customer" || state.step !== 0 || state.activeJobId) return true;
+  // Never recreate files after the privacy deadline or guess an unverified payment.
+  if (recovery.expired || !recovery.files.length || recovery.files.some(file => !file.printContentBase64)) {
+    recovery.expiresAt = 0; expireOfflinePaymentFiles(); render(); return true;
+  }
+  const files = recovery.files; recovery.files = [];
+  clearOfflinePaymentRecovery();
+  state.activeJobId = recovery.jobId;
+  state.selectedService = recovery.selectedService; state.selectedTemplate = recovery.selectedTemplate;
+  setJobFiles(files); state.settings = recovery.settings;
+  window.DigilockerUI?.adoptRecoveredFiles(files);
+  state.paymentOrder = recovery.order; state.paymentStatus = "Success";
+  state.paymentBusy = false; state.paymentError = ""; state.paymentStatusMessage = "Payment confirmed. Starting print...";
+  beginPrintFlowAfterPayment();
+  return true;
+}
+
+async function reconcileOfflinePayment() {
+  const recovery = state.offlinePaymentRecovery;
+  if (!recovery) return;
+  expireOfflinePaymentFiles();
+  if (recovery.expired || recovery.busy) return;
+  recovery.busy = true;
+  try {
+    const response = await fetch(`${BACKEND_URL}/api/print/status/${encodeURIComponent(recovery.jobId)}`,
+      {cache: "no-store", signal: AbortSignal.timeout(10000)});
+    if (!response.ok) return;
+    const payload = await response.json();
+    if (state.offlinePaymentRecovery === recovery) settleOfflinePayment(recovery.jobId, payload);
+  } catch { /* Keep the reserved slot until a verified result is available. */ }
+  finally { recovery.busy = false; }
+}
+
 async function checkKioskPaymentStatus({ rerender = true } = {}) {
   if (!state.paymentOrder?.paymentId && !state.activeJobId) {
     return false;
   }
 
+  const paymentJobId = state.activeJobId;
+  const paymentOrder = state.paymentOrder;
   const response = await fetch(`${BACKEND_URL}/api/print/status/${encodeURIComponent(currentJobId())}`);
   const payload = await response.json().catch(() => ({}));
 
@@ -5445,6 +5612,11 @@ async function checkKioskPaymentStatus({ rerender = true } = {}) {
     throw new Error(payload.error || "Unable to check payment status.");
   }
 
+  // A disconnected payment is reconciled only into its reserved customer slot.
+  if (settleOfflinePayment(paymentJobId, payload)) return true;
+  // A response from an explicitly cancelled customer's order cannot revive it.
+  if (state.activeJobId !== paymentJobId || state.paymentOrder !== paymentOrder) return false;
+  if (state.paymentStatus === "Success") return true;
   if (payload.paymentStatus === "Payment Success") {
     stopPaymentPolling();
     state.paymentStatus = "Success";
@@ -5650,6 +5822,8 @@ async function verifyRazorpayPayment(response, { updateKiosk = true, jobId = cur
     return payload;
   }
 
+  if (settleOfflinePayment(jobId, {paymentStatus: "Payment Success"})) return payload;
+  if (state.activeJobId !== jobId || state.paymentStatus === "Success") return payload;
   state.paymentStatus = "Success";
   state.paymentStatusMessage = `Payment verified: ${response.razorpay_payment_id}`;
   state.paymentError = "";
@@ -5663,7 +5837,22 @@ async function verifyRazorpayPayment(response, { updateKiosk = true, jobId = cur
   return payload;
 }
 
+async function prepareOfflinePrintFiles(jobId) {
+  const files = jobFiles();
+  for (const file of files) {
+    if (file.printContentBase64) continue;
+    const response = await fetch(file.previewUrl, { signal: AbortSignal.timeout(30000) });
+    if (!response.ok) throw new Error("Document download failed. Please retry before paying.");
+    const blob = await response.blob();
+    if (!blob.size) throw new Error("Document is empty. Please upload it again.");
+    const content = await readFileAsBase64(blob);
+    if (state.activeJobId !== jobId || !jobFiles().includes(file)) throw new Error("Session ended.");
+    file.printContentBase64 = content;
+  }
+}
+
 async function startRazorpayPayment() {
+  if(typeof documentsPreparing==='function' && documentsPreparing())return;
   if (typeof isScanService === 'function' && isScanService() && !state.scanPaymentDeadline) state.scanPaymentDeadline = Date.now() + CUSTOMER_INACTIVITY_TIMEOUTS.payment;
   if (DEMO_KIOSK_MODE) {
     startDemoPayment();
@@ -5674,10 +5863,11 @@ async function startRazorpayPayment() {
 
   state.paymentBusy = true;
   state.paymentStatus = "Creating";
-  state.paymentStatusMessage = "Creating Razorpay order...";
+  state.paymentStatusMessage = "Preparing document for offline printing...";
   state.paymentError = "";
   render();
 
+  const paymentJobId = state.activeJobId;
   try {
     if (!paymentReady()) {
       state.paymentStatus = "Pending";
@@ -5688,6 +5878,8 @@ async function startRazorpayPayment() {
       return;
     }
 
+    await prepareOfflinePrintFiles(paymentJobId);
+    if (state.activeJobId !== paymentJobId || state.step !== 3) return;
     const payload = await createRazorpayOrder();
     const qr = payload.qr;
     const checkout = payload.checkout;
@@ -5696,8 +5888,8 @@ async function startRazorpayPayment() {
       throw new Error("Razorpay payment response is missing payment details.");
     }
 
-    if (state.step !== 3) {
-      state.paymentBusy = false;
+    if (state.activeJobId !== paymentJobId || state.step !== 3) {
+      if (state.activeJobId === paymentJobId) state.paymentBusy = false;
       return;
     }
 
@@ -5715,8 +5907,8 @@ async function startRazorpayPayment() {
       paymentUrl = buildMobilePaymentUrl(checkout.paymentUrl || "", payload.payment.paymentId);
       qrSvg = await fetchPaymentQr(paymentUrl);
 
-      if (state.step !== 3) {
-        state.paymentBusy = false;
+      if (state.activeJobId !== paymentJobId || state.step !== 3) {
+        if (state.activeJobId === paymentJobId) state.paymentBusy = false;
         return;
       }
     }
@@ -5735,8 +5927,8 @@ async function startRazorpayPayment() {
     render();
     startPaymentPolling();
   } catch (error) {
-    if (state.step !== 3) {
-      state.paymentBusy = false;
+    if (state.activeJobId !== paymentJobId || state.step !== 3) {
+      if (state.activeJobId === paymentJobId) state.paymentBusy = false;
       return;
     }
 
@@ -5840,7 +6032,7 @@ function localPrintRequest(file, jobId, settings = state.settings) {
     templateTitle: file.templateTitle || file.source || "",
     templateDescription: file.templateDescription || "",
     templateFields: Array.isArray(file.templateFields) ? file.templateFields : [],
-    waitForCompletion: true
+    waitForCompletion: true, uprightLayout: !!file.orientationStatus
   };
   if (file.printContentBase64) body.fileContentBase64 = file.printContentBase64;
   else body.fileUrl = localAgentFileUrl(file);
@@ -5852,13 +6044,16 @@ async function sendLocalPrintBatch(files, jobId, documents = files.map((file, in
   // A single submission is idempotent by batch ID. Polling only observes it;
   // it never triggers or gates the next document's printer submission.
   const response = await fetch(endpoint, {method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({jobId, documents})});
+    body: JSON.stringify({jobId, documents, retryAttempt: state.printBatchRetryAttempt || 0})});
   let payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(payload.error || "Please install the updated kiosk setup to print multiple documents.");
   const deadline = Date.now() + 30 * 60 * 1000;
   while (state.activeJobId === jobId) {
     const batch = payload.batch;
-    if (batch && ["completed", "failed"].includes(batch.status)) return batch.jobs;
+    if (batch && ["completed", "failed"].includes(batch.status)) {
+      state.printBatchAttempt = batch.attempt || 0;
+      return batch.jobs;
+    }
     if (Date.now() >= deadline) throw new Error("Print status could not be confirmed. Ask staff to check the printer before retrying.");
     const sent = batch?.jobs?.filter(job => ["waiting-for-printer", "completed"].includes(job.status)).length || 0;
     const message = sent < files.length ? `Sending documents to printer (${sent}/${files.length})...` : "All documents sent. Waiting for printer to finish...";
@@ -5871,7 +6066,25 @@ async function sendLocalPrintBatch(files, jobId, documents = files.map((file, in
   return [];
 }
 
+async function sendLocalPrintOnce(body) {
+  // A lost response is ambiguous. Never resubmit it automatically on Retry.
+  const receipts = state.localPrintReceipts || (state.localPrintReceipts = new Map());
+  const previous = receipts.get(body.jobId);
+  if (previous?.completed) return previous.payload;
+  if (previous && !previous.retrySafe) throw new Error("Print completion could not be confirmed. Ask staff to check the printer before retrying.");
+  const receipt = {retrySafe: false}; receipts.set(body.jobId, receipt);
+  const response = await fetch(`${LOCAL_AGENT_URL}/local/print`, {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
+  });
+  const payload = await response.json().catch(() => ({}));
+  receipt.retrySafe = payload.job?.status === "failed" && payload.job.submissionStarted === false;
+  if (!response.ok || payload.job?.status !== "completed") throw new Error(payload.error || payload.job?.errorMessage || "Print completion could not be confirmed. Ask staff to check the printer.");
+  receipt.completed = true; receipt.payload = payload;
+  return payload;
+}
+
 async function startLocalPrintJob() {
+  if(typeof documentsPreparing==='function' && documentsPreparing())return;
   if (typeof isScanService === 'function' && isScanService() && state.paymentStatus !== 'Success') return;
   const files = jobFiles();
   const baseJobId = currentJobId();
@@ -5924,6 +6137,13 @@ async function startLocalPrintJob() {
     syncBackendPrintStatus("Printing");
     render();
 
+    if (printRequests.some(request => request.uprightLayout)) {
+      const {prepareUprightPrintRequest} = await import('./assets/print-sheet.mjs');
+      for (let index=0;index<printRequests.length;index++) {
+        printRequests[index] = await prepareUprightPrintRequest(printRequests[index]);
+        if (state.activeJobId !== baseJobId) return;
+      }
+    }
     const printFailures = [];
     let printedCount = 0;
     const combineDuplex = files.length > 1 && settings.sides === "duplex";
@@ -5933,13 +6153,12 @@ async function startLocalPrintJob() {
       const { mergeDuplexRequests } = await import("./assets/duplex-print.mjs");
       const merged = await mergeDuplexRequests(printRequests, baseJobId, selectedPagesForRange);
       if (state.activeJobId !== baseJobId) return;
-      let payload, response;
+      let payload;
       try {
-        response = await fetch(`${LOCAL_AGENT_URL}/local/print`, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(merged)});
-        payload = await response.json();
+        payload = await sendLocalPrintOnce(merged);
       } finally { merged.fileContentBase64 = ""; }
       if (state.activeJobId !== baseJobId) return;
-      if (!response.ok || payload.job?.status !== "completed") throw new Error(payload.error || payload.job?.errorMessage || "Duplex print completion could not be confirmed. Ask staff before retrying.");
+
       batchJobs = printRequests.map(request => ({...payload.job, jobId:request.jobId}));
     } else {
       batchJobs = useBatch ? await sendLocalPrintBatch(files, baseJobId, printRequests) : null;
@@ -5967,18 +6186,13 @@ async function startLocalPrintJob() {
       const printBody = printRequests[index];
 
       try {
-        const response = batchJobs ? null : await fetch(`${LOCAL_AGENT_URL}/local/print`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(printBody)
-        });
-        const payload = batchJobs ? {job: batchJobs.find(job => job.jobId === printBody.jobId)} : await response.json().catch(() => ({}));
+        const payload = batchJobs ? {job: batchJobs.find(job => job.jobId === printBody.jobId)} : await sendLocalPrintOnce(printBody);
 
         if (state.activeJobId !== baseJobId) return;
 
         state.printJob = payload.job || state.printJob;
 
-        if (batchJobs ? payload.job?.status !== "completed" : !response.ok) {
+        if (payload.job?.status !== "completed") {
           throw new Error(payload.error || payload.job?.errorMessage || "Local print agent could not print the document.");
         }
 
@@ -6021,8 +6235,8 @@ async function startLocalPrintJob() {
       state.printJob = { ...(state.printJob || {}), status: "failed", errorMessage: combinedFailureReason || firstRawError };
       state.printProgress = printedCount > 0 ? 4 : Math.max(2, Number(state.printProgress || 0));
       state.printStatusMessage = printedCount > 0
-        ? `${printedCount} document${printedCount === 1 ? "" : "s"} printed. ${failedCount} document${failedCount === 1 ? "" : "s"} need retry.`
-        : "No documents were printed. Please ask staff to check the printer and retry.";
+        ? `${printedCount} document${printedCount === 1 ? "" : "s"} printed. ${failedCount} document${failedCount === 1 ? "" : "s"} need attention.`
+        : "Printing did not finish successfully. Please ask staff to check the printer before retrying.";
       addJob(printStatus, combinedFailureReason || firstRawError);
 
       if (printedCount === 0 && printerIssue) {
@@ -6056,7 +6270,7 @@ async function startLocalPrintJob() {
     state.printError = kioskPrintError;
     state.printJob = { ...(state.printJob || {}), status: "failed", errorMessage: rawPrintError };
     state.printProgress = Math.max(2, Number(state.printProgress || 0));
-    state.printStatusMessage = "The document was not printed. Please ask staff to check the printer and retry.";
+    state.printStatusMessage = "Print completion could not be confirmed. Please ask staff to check the printer before retrying.";
     addJob(printStatus, rawPrintError);
 
     if (printerIssue) {
@@ -6071,6 +6285,7 @@ async function startLocalPrintJob() {
 }
 
 function goToNextStep() {
+  if(typeof documentsPreparing==='function' && documentsPreparing())return;
   state.uploadError = "";
 
   if (state.step === 0 && !state.selectedService) {
@@ -6203,10 +6418,14 @@ async function resolveLocalIdleScreensaverMedia() {
     if (JSON.stringify(local.sourceImageUrls || []) !== JSON.stringify(idle.imageUrls || []) || (local.sourceVideoUrl || "") !== (idle.videoUrl || "")) return;
 
     if (idle.mode === "image" && Array.isArray(local.imageUrls) && local.imageUrls.length === idle.imageUrls.length) {
-      idle.imageUrls = local.imageUrls;
+      const urls = local.imageUrls.map(localCachedMediaUrl);
+      if (urls.every(Boolean)) idle.localImageUrls = urls;
     } else if (idle.mode === "video" && local.videoUrl) {
-      idle.videoUrl = local.videoUrl;
+      idle.localVideoUrl = localCachedMediaUrl(local.videoUrl);
     }
+    const element = idleScreensaverRoot()?.querySelector(".idle-screensaver-media video, .idle-screensaver-media img");
+    const cached = idle.mode === "video" ? idle.localVideoUrl : idle.localImageUrls?.[state.idleScreensaverIndex % idle.imageUrls.length];
+    if (element && cached && element.getAttribute("src") !== cached) element.setAttribute("src", cached);
   } catch {
     // Local agent unreachable, not cached yet, or a mismatched/stale manifest -
     // keep using the remote URLs already in state.clientBrand.idleScreensaver.
@@ -6280,12 +6499,12 @@ async function resolveLocalTemplateMedia() {
     });
 
     const items = Array.isArray(local?.items) ? local.items : [];
-    if (!items.length) return;
+    if (local?.kioskId !== normalizeKioskId(KIOSK_ID) || !items.length) return;
 
     const localUrlByRemoteUrl = new Map(
       items
         .filter((item) => item?.remoteUrl && item?.localUrl)
-        .map((item) => [item.remoteUrl, item.localUrl])
+        .map((item) => [item.remoteUrl, localCachedMediaUrl(item.localUrl)])
     );
     if (!localUrlByRemoteUrl.size) return;
 
@@ -6323,8 +6542,8 @@ function renderIdleScreensaver() {
   }
 
   const media = idleScreensaver.mode === "video"
-    ? `<video src="${escapeHtml(idleScreensaver.videoUrl)}" autoplay loop muted playsinline></video>`
-    : `<img src="${escapeHtml(idleScreensaver.imageUrls[state.idleScreensaverIndex % idleScreensaver.imageUrls.length])}" alt="" draggable="false" data-no-visual-search />`;
+    ? `<video src="${escapeHtml(idleScreensaver.localVideoUrl || idleScreensaver.videoUrl)}" autoplay loop muted playsinline></video>`
+    : `<img src="${escapeHtml((idleScreensaver.localImageUrls || idleScreensaver.imageUrls)[state.idleScreensaverIndex % idleScreensaver.imageUrls.length])}" alt="" draggable="false" data-no-visual-search />`;
 
   // Header uses the exact same brand/topbar-actions markup and class names
   // as the real customer home screen's header (renderCustomerTopbarClassicHome
@@ -6433,6 +6652,7 @@ function dismissIdleScreensaver() {
 }
 
 function customerInactivityScreenKey() {
+  if (state.offlinePaymentRecovery && !state.offlinePaymentRecovery.expired) return "";
   if (isMobilePaymentEntry || state.mode !== "customer") {
     return "";
   }
@@ -6446,6 +6666,9 @@ function customerInactivityScreenKey() {
   }
 
   if (state.step === 3 && (paymentVerificationInProgress() || printingInProgress())) return "";
+  // Capture has a bounded process/browser timeout. Do not erase a slow ADF scan
+  // for inactivity, but retain any already-started fixed checkout deadline.
+  if (state.scanBusy && !state.scanPaymentDeadline) return "";
   if (state.printError || state.paymentError || state.uploadError) {
     if (state.printError && state.paymentStatus === "Success") return "paidFailure";
     return "error";
@@ -6542,7 +6765,9 @@ function updateCustomerIdleNotice() {
     else host.appendChild(notice);
   }
   notice.dataset.page = state.customerInactivityPageId;
-  notice.querySelector("[data-idle-label]").textContent = key === "uploadQr" ? "QR page closes in" :
+  const compactPreview = isKioskDeviceEntry && host.matches(".preview-stage");
+  notice.classList.toggle("compact-preview-timer", compactPreview);
+  notice.querySelector("[data-idle-label]").textContent = compactPreview ? "Session" : (typeof isScanService === "function" && isScanService() && state.step === 1) ? "Scan page closes in" : key === "uploadQr" ? "QR page closes in" :
     ["documentPreview", "formDetails", "digilockerReady"].includes(key) ? "Document page clears in" :
     key === "printSettings" ? "Print settings close in" : key === "payment" ? "Payment page closes in" : "This page closes in";
   const seconds = Math.max(0, Math.ceil((state.customerInactivityDeadline - Date.now()) / 1000));
@@ -6626,6 +6851,7 @@ function setPrivacyPolicyVisible(visible, page = "privacy") {
   }
 }
 
+let lastAdminRenderedPage = null;
 function render() {
   if (isMobilePaymentEntry) {
     stopCustomerInactivityTimer();
@@ -6657,8 +6883,11 @@ function render() {
   } else {
     document.body.classList.remove("admin-mode", "admin-page");
   }
+  const sameAdminPage = state.mode === "admin" && lastAdminRenderedPage === state.adminPage;
+  lastAdminRenderedPage = state.mode === "admin" ? state.adminPage : null;
+  const restoreAdminView = sameAdminPage ? window.AdminViewState?.capture(app) : null;
   const mainEl = document.querySelector(".admin-main, .main, .content");
-  const scrollTop = mainEl ? mainEl.scrollTop : 0;
+  const scrollTop = state.mode === "admin" && !sameAdminPage ? 0 : (mainEl ? mainEl.scrollTop : 0);
   const winScrollY = window.scrollY || window.pageYOffset || 0;
   // The step-1 forms search/list grid scrolls independently of .admin-main/.main/.content
   // above, so a background poll (e.g. printer status) that triggers a full render() while
@@ -6666,13 +6895,15 @@ function render() {
   const formsGridEl = document.querySelector("[data-forms-list-grid]");
   const formsGridScrollTop = formsGridEl ? formsGridEl.scrollTop : 0;
 
-  if (window.morphdom && app.firstElementChild && state.mode === "admin" && state.adminAuthed) {
+  if (window.morphdom && app.firstElementChild && state.mode === "admin" && state.adminAuthed && sameAdminPage) {
     try {
       const tempDiv = document.createElement("div");
       tempDiv.innerHTML = renderAdminShell();
       window.morphdom(app.firstElementChild, tempDiv.firstElementChild, {
+        getNodeKey: window.AdminViewState?.nodeKey,
         onBeforeElUpdated: function(fromEl, toEl) {
-          if (fromEl === document.activeElement && (fromEl.tagName === "INPUT" || fromEl.tagName === "TEXTAREA")) {
+          if (fromEl.tagName === "INPUT" && fromEl.type === "file" && fromEl.files?.length && !toEl.disabled) return false;
+          if (fromEl === document.activeElement && (fromEl.tagName === "INPUT" || fromEl.tagName === "TEXTAREA" || fromEl.tagName === "SELECT")) {
             return false;
           }
           return true;
@@ -6685,6 +6916,7 @@ function render() {
     app.innerHTML = state.mode === "customer" ? renderCustomerShell() : renderAdminShell();
   }
 
+  restoreAdminView?.();
   applyCustomerTranslations(app);
   applyAdminTranslations(app);
   bindEvents();
@@ -6890,6 +7122,7 @@ function renderMobilePaymentShell() {
 }
 
 function renderCustomerShell() {
+  const compactPreviewShell = isKioskDeviceEntry && state.step === 2 && jobFiles().length > 0 && !state.showPrivacyPolicy;
   const showFooter = !state.showPrivacyPolicy && KIOSK_ID !== UNASSIGNED_KIOSK_ID;
   const useClassicHomeShell = showFooter && state.step === 0;
   const useFormsReferenceShell = showFooter
@@ -6991,7 +7224,7 @@ function renderConfirmModal() {
 function renderNmcKioskStatus(additionalClass = "") {
   const issue = customerInternetBlockStatus() || customerKioskBlockStatus();
   const isBlocked = Boolean(issue);
-  const hasError = isBlocked || Boolean(state.printerHealth?.errorMessage);
+  const hasError = isBlocked; // Use the same availability decision as the label; supply warnings stay in admin.
   const statusClass = hasError ? "is-offline" : "is-online";
   const displayText = hasError ? "Offline" : "Ready";
 
@@ -7009,7 +7242,7 @@ function renderCustomerPrinterStatusBadge() {
   // Never surface raw hardware detail (paper jam, door open, toner empty, ...) to the
   // customer — keep the public badge generic and send staff to the admin panel for detail.
   const text = issue?.kind === "checking-internet" ? "Connecting..." : issue?.tone === "checking" ? "Checking printer..." : (isBlocked ? "Offline" : "Online");
-  const hasError = isBlocked || Boolean(state.printerHealth?.errorMessage);
+  const hasError = isBlocked; // Use the same availability decision as the label; supply warnings stay in admin.
   const icon = uiIcon("dot", 10);
   const colorClass = hasError ? "status-offline" : "status-online";
 
@@ -7379,6 +7612,7 @@ function renderCustomer() {
   return `
     <div class="customer-layout nmc-kiosk-layout upload-focused no-step-rail">
       <section class="content">
+        ${state.step === 0 && state.offlinePaymentRecovery ? `<div class="module-card" role="status"><h2>Checking your payment</h2><p>${state.offlinePaymentRecovery.expired ? "Your documents have been cleared for privacy. Please ask staff to check the payment and arrange printing or a refund." : "Connection was interrupted. Please wait here. Printing will start after payment is confirmed. Do not pay again."}</p><p>Reference: ${escapeHtml(state.offlinePaymentRecovery.jobId)}</p></div>` : ""}
         ${renderCustomerStep()}
       </section>
     </div>
@@ -7637,7 +7871,7 @@ function renderAdditionalPremiumServiceCard(service, index, printerReady, servic
   const featureLabel = isScan ? "Scan paper" : isTemplate ? "Forms" : "Add File";
   const featureText = isTemplate
     ? `${templateCount || "Ready"} form${templateCount === 1 ? "" : "s"}`
-    : isScan ? "Use scanner glass" : "Use phone QR";
+    : isScan ? "Document feeder" : "Use phone QR";
   const secondFeature = "Secure Document";
   const secondText = isScan ? "Private session" : "Safe upload";
   const secondFeatureMarkup = isTemplate ? "" : `
@@ -7881,6 +8115,7 @@ function renderFormTemplateStepLegacy() {
                 </div>
               </div>
               <div class="forms-v2-card-footer forms-v2-card-footer--actions-only">
+                <span class="forms-page-count">${Math.max(1, Number(template.pages) || 1)} ${Number(template.pages || 1) === 1 ? 'page' : 'pages'}</span>
                 <div class="forms-v2-actions">
                   <button class="forms-v2-btn forms-v2-btn-primary" data-template="${escapeHtml(template.id)}">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
@@ -7963,6 +8198,7 @@ function renderFormTemplateStep() {
               </div>
             </div>
             <div class="forms-v2-card-footer forms-v2-card-footer--actions-only">
+                <span class="forms-page-count">${Math.max(1, Number(template.pages) || 1)} ${Number(template.pages || 1) === 1 ? 'page' : 'pages'}</span>
               <button class="forms-v2-btn forms-v2-btn-primary" data-template="${escapeHtml(template.id)}">
                 ${uiIcon("printer", 16)}
                 Preview
@@ -8055,11 +8291,12 @@ function renderQrUploadBox(session) {
 }
 
 function renderPreviewStep() {
+  if(documentsPreparing())return `<div class="stage document-preparing" role="status"><h2>Preparing your document...</h2><p>Checking page direction. Your preview will open automatically.</p><button class="secondary-button" data-action="reset-session">Home</button></div>`;
   const files = jobFiles();
   const file = activePreviewFile();
   enforceJobColorMode(file);
   const details = priceDetails();
-  const hasMultipleFiles = files.length > 1;
+  const hasMultipleFiles = files.length > 1 && !isKioskDeviceEntry;
   const previewClass = hasMultipleFiles
     ? "preview-live multi-document-preview"
     : (file?.previewUrl || file?.staticPreviewUrl) && ["pdf", "image"].includes(file.previewKind)
@@ -8069,18 +8306,19 @@ function renderPreviewStep() {
   const paperClass = `paper-${normalizePaperSize(state.settings.paperSize, "A4").toLowerCase()} orientation-${orientation} color-${state.settings.colorMode === "color" ? "color" : "bw"}`;
   return `
     <div class="stage preview-stage">
-      ${typeof isScanService === 'function' && isScanService() ? '<div class="scan-preview-note"><span>Check every page before payment. Collect your original from the scanner.</span><button class="secondary-button" data-action="scan-add">Add / manage pages</button></div>' : ''}
+
       <div class="preview-grid">
         ${renderPreviewDocumentPanel(previewClass, paperClass, file, files, details)}
         ${renderPreviewInfoPanel(details, files)}
         ${renderPreviewControlPanel(details, files)}
+        ${typeof isScanService === 'function' && isScanService() ? `${renderScannerFeedback()}${renderScanPopup()}` : ''}
       </div>
     </div>
   `;
 }
 
 function renderPreviewDocumentPanel(previewClass, paperClass, file, files = jobFiles(), details = priceDetails()) {
-  const hasMultipleFiles = files.length > 1;
+  const hasMultipleFiles = files.length > 1 && !isKioskDeviceEntry;
   const pages = hasMultipleFiles ? Math.max(1, Number(details.pages) || pageCount()) : Math.max(1, Number(file?.pages) || 1);
   const currentPreviewPage = Math.max(1, Math.min(pages, Number(state.previewPage) || 1));
   const documentName = hasMultipleFiles
@@ -8090,7 +8328,7 @@ function renderPreviewDocumentPanel(previewClass, paperClass, file, files = jobF
     ? `${files.length} documents / ${pages} pages`
     : `Page ${currentPreviewPage} / ${pages}`;
   return `
-    <section class="preview-document-panel">
+    <section class="preview-document-panel ${isKioskDeviceEntry ? "kiosk-single-document" : ""}">
       <div class="preview-document-head">
         <div class="preview-file-summary">
           <span class="ready-pill">
@@ -8100,33 +8338,44 @@ function renderPreviewDocumentPanel(previewClass, paperClass, file, files = jobF
           <strong>${escapeHtml(documentName)}</strong>
         </div>
         <span class="preview-page-count">${escapeHtml(pageLabel)}</span>
+
       </div>
       <div class="preview-workspace">
+        ${isKioskDeviceEntry && files.indexOf(file) > 0 ? `<button type="button" class="kiosk-delete-document preview-delete-icon" data-action="confirm-remove-document" data-index="${files.indexOf(file)}" aria-label="Delete document" title="Delete document"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg></button>` : ''}
+        ${isKioskDeviceEntry ? `<button type="button" class="preview-fullscreen-toggle" data-action="toggle-preview-fullscreen" aria-label="Open fullscreen preview" title="Fullscreen">&#x26F6;</button>` : ''}
         <div class="preview-toolbar" aria-label="Preview tools">
           <button type="button" data-action="zoom-out" aria-label="Zoom out">&minus;</button>
           <strong>${Math.round(state.previewZoom * 100)}%</strong>
           <button type="button" data-action="zoom-in" aria-label="Zoom in">+</button>
-          <button type="button" data-action="fit-preview" aria-label="Fit to page">${uiIcon("refresh", 15)}</button>
+        ${isKioskDeviceEntry && ['pdf', 'image'].includes(file?.previewKind) ? `<button type="button" class="preview-rotate-button" data-action="rotate-document-page" title="Rotate this page 90 degrees clockwise" aria-label="Rotate this page clockwise">&#8635;</button><span class="preview-rotation-message" role="status"></span>` : ''}
         </div>
 
         <div class="document-preview preview-fit ${previewClass} ${hasMultipleFiles ? '' : paperClass}" data-orientation="${escapeHtml(normalizeOrientation(state.settings.orientation))}" style="--preview-zoom: ${state.previewZoom}">
           ${hasMultipleFiles ? renderMultiDocumentPreview(files, paperClass) : renderPreviewContent(file, { pageNumber: currentPreviewPage })}
         </div>
 
-        ${hasMultipleFiles ? `` : `
+        ${hasMultipleFiles || pages <= 1 ? `` : `
           <div class="preview-page-nav" aria-label="Page navigation">
-          <button type="button" data-action="prev-preview-page" aria-label="Previous page" ${currentPreviewPage <= 1 ? "disabled" : ""}>&lsaquo;</button>
+          <button type="button" data-action="prev-preview-page" aria-label="Previous page" ${currentPreviewPage <= 1 ? "disabled" : ""}>Previous</button>
           <strong>${currentPreviewPage}</strong>
           <span>/ ${pages}</span>
-          <button type="button" data-action="next-preview-page" aria-label="Next page" ${currentPreviewPage >= pages ? "disabled" : ""}>&rsaquo;</button>
+          <button type="button" data-action="next-preview-page" aria-label="Next page" ${currentPreviewPage >= pages ? "disabled" : ""}>Next</button>
           </div>
         `}
       </div>
+      ${isKioskDeviceEntry && files.length > 1 ? `
+        <nav class="kiosk-document-nav" aria-label="Document navigation">
+          <button type="button" data-action="prev-preview-document" ${files.indexOf(file) <= 0 ? 'disabled' : ''}>Previous</button>
+          
+          <button type="button" data-action="next-preview-document" ${files.indexOf(file) >= files.length - 1 ? 'disabled' : ''}>Next</button>
+        </nav>` : ''}
     </section>
   `;
 }
 
-function renderPreviewInfoPanel(details, files) { return ""; }
+function renderPreviewInfoPanel(details, files) {
+  return files.some(file=>file.orientationReport?.uncertain) ? '<p class="orientation-review" role="status">Please check page direction. Use the Rotate icon if needed.</p>' : '';
+}
 
 function renderPreviewControlPanel(details, files) {
   const file = activePreviewFile();
@@ -8154,18 +8403,13 @@ function renderPreviewControlPanel(details, files) {
 
   return `
     <aside class="preview-right-sidebar">
-      <section class="preview-side-card preview-document-info-card">
-        <h2>${uiIcon("pages", 16)} Details</h2>
-        <div class="preview-info-list">
-      </section>
-
       <section class="preview-side-card preview-settings-card">
         <h2>${uiIcon("pricing", 16)} Print Settings</h2>
         <div class="preview-settings-list">
           ${files.length > 1 ? `
             <div class="preview-setting-row preview-all-docs-note">
               <span>Preview</span>
-              <strong>All documents shown together</strong>
+              
             </div>
           ` : ""}
           ${showPrintType ? `
@@ -8214,6 +8458,7 @@ function renderPreviewControlPanel(details, files) {
       </section>
 
       <div class="preview-control-actions">
+        ${typeof isScanService === 'function' && isScanService() ? `${renderScanSources()}<button type="button" class="secondary-button scan-add-action" data-action="scan-add" ${state.scanBusy || files.length >= MAX_FILES_PER_JOB ? 'disabled' : ''}><span aria-hidden="true">+</span> Add Document</button>` : ''}
         <button class="ghost-button" data-action="prev-step">
           <span aria-hidden="true">&larr;</span>
           ${backLabel}
@@ -8237,9 +8482,8 @@ function hydrateUploadedImagePreviews(root) {
     const img = shell.querySelector("img");
     if (!img?.naturalWidth || !img.naturalHeight || !shell.isConnected) return;
     const width = img.naturalWidth, height = img.naturalHeight;
-    // Match the Windows image printer: rotate only if the source orientation
-    // differs, then contain the rotated dimensions inside the available box.
-    const rotate = shell.dataset.orientation === "landscape" ? height > width : width > height;
+    // Content direction is independent of the selected paper shape.
+    const rotate = false;
     const scale = Math.min(shell.clientWidth / (rotate ? height : width), shell.clientHeight / (rotate ? width : height));
     img.style.setProperty("--image-fit-width", (width * scale) + "px");
     img.style.setProperty("--image-fit-height", (height * scale) + "px");
@@ -8248,14 +8492,34 @@ function hydrateUploadedImagePreviews(root) {
   uploadedPreviewResizeObserver = new ResizeObserver(entries => entries.forEach(entry => fit(entry.target)));
   shells.forEach(shell => {
     const img = shell.querySelector("img");
-    img.addEventListener("load", () => fit(shell), { once: true });
+    const originalUrl = img.getAttribute("src");
+    const fallbackUrl = shell.dataset.imageFallback;
+    let usedFallback = false;
+    const failed = () => {
+      if (!shell.isConnected) return;
+      if (!usedFallback && fallbackUrl && fallbackUrl !== originalUrl) {
+        usedFallback = true;
+        img.src = fallbackUrl;
+        return;
+      }
+      shell.innerHTML = renderPreviewFallback("Document could not be loaded", "Go back and open this form again. If it still fails, contact the kiosk admin.");
+    };
+    img.addEventListener("error", failed);
+    img.addEventListener("load", () => {
+      if (usedFallback && shell.isConnected) {
+        const file = jobFiles()[Number(shell.dataset.previewFileIndex)];
+        if (file?.previewUrl === originalUrl && file.remotePreviewUrl === fallbackUrl) file.previewUrl = fallbackUrl;
+      }
+      fit(shell);
+    });
+    if (img.complete && !img.naturalWidth) failed();
     uploadedPreviewResizeObserver.observe(shell);
     fit(shell);
   });
 }
 
-function renderOrientedImagePreview(url, orientation, extraClass = "") {
-  return `<div class="oriented-image-preview" data-orientation="${escapeHtml(normalizeOrientation(orientation))}"><img src="${escapeHtml(url)}" class="preview-media ${extraClass}" alt="Document preview" /></div>`;
+function renderOrientedImagePreview(url, orientation, extraClass = "", file = null) {
+  return `<div class="oriented-image-preview" data-orientation="${escapeHtml(normalizeOrientation(orientation))}" data-image-fallback="${escapeHtml(file?.remotePreviewUrl || "")}" data-preview-file-index="${file ? jobFiles().indexOf(file) : -1}"><img src="${escapeHtml(url)}" class="preview-media ${extraClass}" alt="Document preview" /></div>`;
 }
 
 let previewPaperResizeObserver = null;
@@ -8287,6 +8551,7 @@ function hydratePreviewPaper(root) {
         // Refresh only the PDF surfaces. A full-page render temporarily removes
         // the idle notice and changes the available height, causing resize loops.
         root.querySelectorAll('.pdf-preview-shell').forEach(shell => {
+          if (shell.closest('.preview-popup-placeholder')) return;
           const file = jobFiles()[Number(shell.dataset.previewFileIndex)];
           if (!file) return;
           shell.outerHTML = renderPdfPreview(file, {
@@ -8347,7 +8612,7 @@ function renderPreviewFileContent(file = activePreviewFile(), options = {}) {
   }
 
   if (file.previewKind === "image" && file.previewUrl) {
-    return renderOrientedImagePreview(file.previewUrl, options.orientation || state.settings.orientation);
+    return renderOrientedImagePreview(file.previewUrl, options.orientation || state.settings.orientation, "", file);
   }
   return renderPreviewFallback("Preview unavailable", "This file type cannot be previewed.");
 }
@@ -8358,13 +8623,15 @@ function pdfPreviewCacheKey(fileKey, pageNumber, previewZoom, requestedOrientati
   return `${fileKey}|p${pageNumber}|z${Math.round(previewZoom * 100)}|${requestedOrientation}|${deviceScale}|${viewportSize}|files${jobFiles().length}|layout${pdfPreviewLayoutRevision}`;
 }
 
+let pdfPreviewShellSequence = 0;
+
 function renderPdfPreview(file, { orientation = "portrait", pageNumber = 1, zoom = 1 } = {}) {
   // Use a STABLE ID based on file identity so re-renders don't restart PDF.js
-  const fileKey = String(file?.previewUrl || file?.name || "").replace(/[^a-zA-Z0-9]/g, "").slice(-18) || "nokey";
+  const fileKey = String(file?.previewUrl || file?.name || "nokey");
   const requestedOrientation = normalizeOrientation(orientation);
   const previewZoom = Math.max(0.6, Math.min(2, Number(zoom) || 1));
   const cacheKey = pdfPreviewCacheKey(fileKey, pageNumber, previewZoom, requestedOrientation);
-  const shellId = "pdf-shell-" + cacheKey.replace(/[^a-zA-Z0-9-]/g, "-");
+  const shellId = "pdf-shell-" + (++pdfPreviewShellSequence);
   const cached = pdfPreviewRenderCache.get(cacheKey);
   const previewAttributes = `data-preview-file-index="${Math.max(0, jobFiles().indexOf(file))}" data-preview-orientation="${requestedOrientation}" data-preview-page="${Number(pageNumber) || 1}" data-preview-zoom="${previewZoom}"`;
 
@@ -8383,7 +8650,7 @@ function renderPdfPreview(file, { orientation = "portrait", pageNumber = 1, zoom
   setTimeout(() => {
     const existing = document.getElementById(shellId);
     // Skip re-render if already fully rendered — avoids flicker on every render() call
-    if (existing && existing.classList.contains("is-ready")) return;
+    if (!existing || existing.classList.contains("is-ready")) return;
 
     import("./assets/vendor/pdfjs/pdf.min.mjs").then(async (pdfjsLib) => {
       pdfjsLib.GlobalWorkerOptions.workerSrc = "./assets/vendor/pdfjs/pdf.worker.min.mjs";
@@ -8418,10 +8685,7 @@ function renderPdfPreview(file, { orientation = "portrait", pageNumber = 1, zoom
       pageShell.appendChild(canvas);
       shell.appendChild(pageShell);
 
-      const nativeViewport = page.getViewport({ scale: 1 });
-      const nativeLandscape = nativeViewport.width > nativeViewport.height;
-      const shouldRotate = requestedOrientation === "landscape" ? !nativeLandscape : nativeLandscape;
-      const rotation = ((Number(page.rotate) || 0) + (shouldRotate ? 90 : 0)) % 360;
+      const rotation = (Number(page.rotate) || 0) % 360;
       const baseViewport = page.getViewport({ scale: 1, rotation });
       const bounds = shell.getBoundingClientRect();
       const targetWidth = Math.max(1, bounds?.width || baseViewport.width);
@@ -8900,6 +9164,15 @@ function initInternetStatusIpc() {
     state.internetOnline = online;
     state.internetCheckedAt = checkedAt;
 
+    if (online === false && state.mode === "customer" && state.paymentStatus !== "Success" &&
+        (state.step > 0 || window.DigilockerUI?.isActive())) {
+      preserveOfflinePayment();
+      resetCustomer();
+      render();
+      void reconcileOfflinePayment();
+      return;
+    }
+    if (online === true) void reconcileOfflinePayment();
     if (wasOnline === state.internetOnline) return; // No visible change — skip the rerender.
 
     // The idle screensaver renders into its own root outside #app (see
@@ -8914,6 +9187,7 @@ function initInternetStatusIpc() {
 
     render();
   }
+  window.addEventListener("pagehide", clearOfflinePaymentRecovery);
   window.addEventListener("offline", () => update(false));
   window.addEventListener("online", () => update(nativeMonitor ? null : true));
   if (nativeMonitor) window.kioskInternetStatus.onUpdate(status => {
@@ -13304,7 +13578,7 @@ function updateServiceField(serviceId, field, value) {
         : next.templates;
     } else if (field === "projectIds") {
       next.projectIds = [slug(value, "")].filter(Boolean);
-      next.kioskIds = [];
+      // Preserve explicit kiosk scope; the server validates project membership.
     } else if (field === "bw" || field === "color") {
       next.pricing = {
         ...next.pricing,
@@ -13377,7 +13651,7 @@ function updateServiceDraftField(field, value) {
     }
   } else if (field === "projectIds") {
     draft.projectIds = [slug(value, "")].filter(Boolean);
-    draft.kioskIds = [];
+    // Preserve explicit kiosk scope; changing a project must not widen it.
   } else if (field === "bw" || field === "color") {
     draft.pricing = {
       ...(draft.pricing || {}),
@@ -14742,6 +15016,7 @@ async function handleClick(event) {
       render();
       break;
     case "next-step":
+      if (state.rotationBusy) break;
       goToNextStep();
       break;
     case "zoom-in":
@@ -14756,20 +15031,92 @@ async function handleClick(event) {
       state.previewZoom = 1;
       render();
       break;
-    case "prev-preview-page":
-      state.previewPage = Math.max(1, Number(state.previewPage || 1) - 1);
+    case "rotate-document-page":
+      await rotateActiveDocumentPage(target);
+      break;
+    case "toggle-preview-fullscreen": {
+      const panel = target.closest('.preview-document-panel');
+      if (!isKioskDeviceEntry || !panel) break;
+      const opening = !panel.classList.contains('is-preview-fullscreen');
+      if (opening) {
+        const background = panel.cloneNode(true);
+        background.classList.add('preview-popup-placeholder');
+        background.setAttribute('aria-hidden', 'true');
+        background.inert = true;
+        background.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
+        const originalCanvases = panel.querySelectorAll('canvas');
+        background.querySelectorAll('canvas').forEach((canvas, index) => {
+          const original = originalCanvases[index];
+          if (original) { canvas.width = original.width; canvas.height = original.height; canvas.getContext('2d')?.drawImage(original, 0, 0); }
+        });
+        panel.before(background);
+      } else {
+        panel.parentElement?.querySelector('.preview-popup-placeholder')?.remove();
+      }
+      const expanded = panel.classList.toggle('is-preview-fullscreen');
+      target.textContent = expanded ? '\u2715' : '\u26f6';
+      target.setAttribute('aria-label', expanded ? 'Close fullscreen preview' : 'Open fullscreen preview');
+      window.dispatchEvent(new Event('resize'));
+      break;
+    }
+    case "prev-preview-document":
+    case "next-preview-document":
+      if (!isKioskDeviceEntry || state.step !== 2) break;
+      state.previewFileIndex = Math.max(0, Math.min(jobFiles().length - 1,
+        state.previewFileIndex + (target.dataset.action === "next-preview-document" ? 1 : -1)));
+      state.previewPage = 1;
+      state.previewZoom = 1;
       render();
       break;
+    case "prev-preview-page": {
+      const expanded = Boolean(document.querySelector(".is-preview-fullscreen"));
+      state.previewPage = Math.max(1, Number(state.previewPage || 1) - 1);
+      render();
+      if (expanded) document.querySelector(".preview-fullscreen-toggle")?.click();
+      break;
+    }
     case "next-preview-page": {
+      const expanded = Boolean(document.querySelector(".is-preview-fullscreen"));
       const pages = Math.max(1, Number(activePreviewFile()?.pages) || 1);
       state.previewPage = Math.min(pages, Number(state.previewPage || 1) + 1);
       render();
+      if (expanded) document.querySelector(".preview-fullscreen-toggle")?.click();
+      break;
+    }
+    case "confirm-remove-document": {
+      const index = Number(target.dataset.index);
+      if (!Number.isInteger(index) || index <= 0 || jobFiles().length <= 1) break;
+      document.querySelector('.delete-document-confirmation')?.remove();
+      const dialog = document.createElement('dialog');
+      dialog.className = 'delete-document-confirmation';
+      dialog.setAttribute('aria-label', 'Confirm document deletion');
+      dialog.innerHTML = '<h2>Are you sure?</h2><p>Delete this document?</p><div><button type="button" data-answer="no">No</button><button type="button" data-answer="yes">Yes, delete</button></div>';
+      const file = jobFiles()[index];
+      dialog.addEventListener('click', event => {
+        const answer = event.target.closest('[data-answer]')?.dataset.answer;
+        if (!answer) return;
+        dialog.close(); dialog.remove();
+        if (answer === 'yes' && state.step === 2 && jobFiles()[index] === file && jobFiles().length > 1) {
+          const action = document.createElement('button');
+          action.dataset.action = 'remove-document'; action.dataset.index = String(index);
+          handleClick({target: action});
+        } else target.focus();
+      });
+      dialog.addEventListener('cancel', () => dialog.remove());
+      target.closest('.preview-document-panel').append(dialog);
+      dialog.showModal(); dialog.querySelector('[data-answer="no"]').focus();
       break;
     }
     case "remove-document": {
       const index = parseInt(target.dataset.index, 10);
       const files = state.files || (state.file ? [state.file] : []);
+      if (isKioskDeviceEntry && files.length <= 1) break;
       if (!isNaN(index) && index >= 0 && index < files.length) {
+        if (isKioskDeviceEntry) {
+          if (index < state.previewFileIndex) state.previewFileIndex -= 1;
+          state.previewPage = 1;
+          state.previewZoom = 1;
+        }
         revokePreviewUrl(files[index]);
         files.splice(index, 1);
         if (files.length === 0) {
@@ -14829,6 +15176,8 @@ async function handleClick(event) {
       startMobileRazorpayPayment();
       break;
     case "retry-print":
+      if (state.step !== 3 || !state.printError) break;
+      state.printBatchRetryAttempt = (state.printBatchAttempt || 0) + 1;
       state.printError = "";
       state.printProgress = 0;
       state.printStatusMessage = "";
@@ -15237,6 +15586,9 @@ function addJob(printStatus, failureReason = state.printError) {
 }
 
 function resetCustomer() {
+  if (state.offlinePaymentRecovery?.expired) clearOfflinePaymentRecovery();
+  state.printBatchAttempt = 0; state.printBatchRetryAttempt = 0;
+  state.localPrintReceipts = null;
   window.DigilockerUI?.cancel();
   if (typeof resetScanner === 'function') resetScanner();
   stopUploadPolling();
@@ -15434,6 +15786,8 @@ if (isMobilePaymentEntry) {
   startConfigPolling();
 }
 if (!isMobilePaymentEntry && state.mode === "customer") {
+  resolveLocalIdleScreensaverMedia();
+  resolveLocalTemplateMedia();
   refreshPrinterStatus();
   startPrinterStatusPolling();
 }
@@ -15463,3 +15817,48 @@ window.addEventListener("hashchange", () => {
     }
   }
 });
+
+// Escape closes the document overlay without changing the print job or timeout.
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !document.querySelector('.delete-document-confirmation[open]')) document.querySelector('.is-preview-fullscreen .preview-fullscreen-toggle')?.click();
+});
+
+async function rotateActiveDocumentPage(button) {
+  const file = activePreviewFile(), page = Math.max(1, Number(state.previewPage) || 1);
+  if (!file || state.rotationBusy || !['pdf','image'].includes(file.previewKind)) return;
+  const expanded = Boolean(document.querySelector('.is-preview-fullscreen'));
+  const message = button.parentElement.querySelector('.preview-rotation-message');
+  state.rotationBusy = true; button.disabled = true; message.textContent = 'Rotating...';
+  try {
+    if (!file.rotationOriginal) {
+      const response = await fetch(file.previewUrl);
+      if (!response.ok) throw Error('Document could not be loaded. Please try again.');
+      file.rotationOriginal = await response.arrayBuffer();
+    }
+    const rotations = {...file.pageRotations, [page-1]: ((file.pageRotations?.[page-1] || 0)+90)%360};
+    let blob;
+    if (file.previewKind === 'pdf') {
+      const {rotatePdf} = await import('./document-rotation.mjs');
+      blob = new Blob([await rotatePdf(file.rotationOriginal,rotations)],{type:'application/pdf'});
+    } else {
+      const image = await createImageBitmap(new Blob([file.rotationOriginal]));
+      try {
+        const angle = rotations[0], swap = angle % 180;
+        const canvas = document.createElement('canvas');
+        canvas.width = swap ? image.height : image.width; canvas.height = swap ? image.width : image.height;
+        const ctx = canvas.getContext('2d');ctx.translate(canvas.width/2,canvas.height/2);ctx.rotate(angle*Math.PI/180);ctx.drawImage(image,-image.width/2,-image.height/2);
+        blob = await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+        if (!blob) throw Error('Rotation could not be saved.');
+      } finally { image.close(); }
+    }
+    const content = await readFileAsBase64(blob);
+    if (!jobFiles().includes(file) || state.step !== 2) return;
+    revokePreviewUrl(file);file.previewUrl = URL.createObjectURL(blob);file.staticPreviewUrl = '';
+    file.printContentBase64 = content; file.pageRotations = rotations;
+    if (file.previewKind === 'image') {file.name = file.name.replace(/\.[^.]+$/, '')+'.png';file.type='PNG';}
+    pdfPreviewRenderCache.clear();render();
+    if (expanded) document.querySelector('.preview-fullscreen-toggle')?.click();
+  } catch (error) {
+    if (message.isConnected) message.textContent = 'Could not rotate this page. Please try again.';
+  } finally { state.rotationBusy = false; if (button.isConnected) button.disabled = false; }
+}

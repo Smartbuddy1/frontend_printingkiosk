@@ -1,0 +1,3 @@
+Tesseract.js 7.0.0 (Apache-2.0), tesseract.js-core 7.0.0 (Apache-2.0), @tesseract.js-data/osd 1.0.0 (package MIT; Tesseract osd model Apache-2.0).
+Sources: https://github.com/naptha/tesseract.js https://github.com/naptha/tesseract.js-core https://github.com/naptha/tessdata https://github.com/tesseract-ocr/tessdata
+Pinned npm lockfile records package integrity. Runtime uses these local files only.

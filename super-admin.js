@@ -896,6 +896,7 @@ function kioskPricingOverrides(kioskId) {
 }
 
 let lastRenderedPage = null;
+let lastRenderedEditor = null;
 
 function render() {
   const app = qs("#app");
@@ -904,7 +905,8 @@ function render() {
   document.body.classList.add("admin-mode");
   document.body.classList.add("admin-page");
 
-  const pageChanged = state.page !== lastRenderedPage || state.editor !== null;
+  const pageChanged = state.page !== lastRenderedPage || state.editor !== lastRenderedEditor;
+  lastRenderedEditor = state.editor;
   lastRenderedPage = state.page;
 
   // Preserve scroll positions of main container and window when on same page
@@ -916,6 +918,7 @@ function render() {
   const winScrollX = pageChanged ? 0 : (window.scrollX || window.pageXOffset || 0);
   const winScrollY = pageChanged ? 0 : (window.scrollY || window.pageYOffset || 0);
 
+  const restoreAdminView = !pageChanged ? window.AdminViewState?.capture(app) : null;
   const htmlContent = state.authed ? renderShell() : renderLogin();
 
   if (!pageChanged && window.morphdom && app.firstElementChild && state.authed) {
@@ -923,8 +926,10 @@ function render() {
       const tempDiv = document.createElement("div");
       tempDiv.innerHTML = htmlContent;
       window.morphdom(app.firstElementChild, tempDiv.firstElementChild, {
+        getNodeKey: window.AdminViewState?.nodeKey,
         onBeforeElUpdated: function(fromEl, toEl) {
-          if (fromEl === document.activeElement && (fromEl.tagName === "INPUT" || fromEl.tagName === "TEXTAREA")) {
+          if (fromEl.tagName === "INPUT" && fromEl.type === "file" && fromEl.files?.length && !toEl.disabled) return false;
+          if (fromEl === document.activeElement && (fromEl.tagName === "INPUT" || fromEl.tagName === "TEXTAREA" || fromEl.tagName === "SELECT")) {
             return false;
           }
           return true;
@@ -938,6 +943,7 @@ function render() {
   }
 
   bindEvents();
+  restoreAdminView?.();
 
   // Restore scroll positions seamlessly
   const newMainEl = document.querySelector(".admin-main");
@@ -5049,7 +5055,7 @@ function renderKioskServicePanel(kiosk, search = "") {
         </div>
         <span class="dl-admin-status ${assignedDigiLocker?.enabled !== false && assignedDigiLocker ? "is-enabled" : "is-off"}">${assignedDigiLocker?.enabled !== false && assignedDigiLocker ? "Enabled" : "Not enabled"}</span>
         ${assignedDigiLocker
-          ? `<button class="secondary-button small-button" data-kiosk-digilocker-edit="${escapeHtml(assignedDigiLocker.id)}">Configure</button>`
+          ? `<button class="secondary-button small-button" data-service-kiosk="${escapeHtml(kiosk.kioskId)}" data-kiosk-digilocker-edit="${escapeHtml(assignedDigiLocker.id)}">Configure</button>`
           : `<button class="secondary-button small-button" data-kiosk-digilocker-create="${escapeHtml(kiosk.kioskId || "")}">Set up DigiLocker</button>`}
       </section>
       <div class="kiosk-service-modal-list kiosk-service-page-list" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px;">
@@ -5588,7 +5594,7 @@ function renderKioskCustomerSettingsEditor(draft) {
   const lockerService = kiosk.kioskId ? servicesForKiosk(kiosk).find((service) => service.mode === "digilocker") : null;
   const lockerEnabled = Boolean(lockerService && lockerService.enabled !== false);
   const lockerAction = lockerService
-    ? `<button type="button" class="secondary-button small-button" data-kiosk-digilocker-edit="${escapeHtml(lockerService.id)}">Configure service</button>`
+    ? `<button type="button" class="secondary-button small-button" data-service-kiosk="${escapeHtml(kiosk.kioskId)}" data-kiosk-digilocker-edit="${escapeHtml(lockerService.id)}">Configure service</button>`
     : `<button type="button" class="secondary-button small-button" data-kiosk-digilocker-create="${escapeHtml(kiosk.kioskId || "")}" ${data("kiosks").some((item) => item.kioskId === kiosk.kioskId) ? "" : "disabled"}>Set up DigiLocker</button>`;
 
   return `
@@ -6328,17 +6334,12 @@ async function handleClick(event) {
   }
 
   if (button.dataset.kioskDigilockerEdit) {
-    beginEdit("services", button.dataset.kioskDigilockerEdit);
+    beginKioskServiceEdit(button.dataset.kioskDigilockerEdit, button.dataset.serviceKiosk);
     return;
   }
 
   if (button.dataset.kioskServiceEdit) {
-    beginEdit("services", button.dataset.kioskServiceEdit);
-    if (state.editor) {
-      state.editor.kioskId = button.dataset.serviceKiosk;
-      state.notice = `Editing only ${state.editor.kioskId}. Other kiosks keep their current forms.`;
-      render();
-    }
+    beginKioskServiceEdit(button.dataset.kioskServiceEdit, button.dataset.serviceKiosk);
     return;
   }
 
@@ -6768,6 +6769,17 @@ function beginCreateServiceForKiosk(kioskId, mode = "upload") {
   render();
 }
 
+function beginKioskServiceEdit(serviceId, kioskId) {
+  if (!kioskId || !data("kiosks").some(k => k.kioskId === kioskId)) {
+    state.error = "Select an existing kiosk before editing its service.";render();return;
+  }
+  beginEdit("services", serviceId);
+  if (!state.editor) return;
+  state.editor.kioskId = kioskId;
+  state.notice = `Editing only ${kioskId}. Other kiosks keep their current services.`;
+  render();
+}
+
 function beginEdit(collection, id) {
   const meta = collections[collection];
   const record = data(collection).find((item) => String(item[meta.key]) === String(id));
@@ -6828,7 +6840,10 @@ async function deleteProjectService(serviceId) {
   const nextProjectIds = assignedProjectIds.length
     ? assignedProjectIds.filter((id) => id !== projectId)
     : projectIds.filter((id) => id !== projectId);
-  const shouldDeleteRecord = nextProjectIds.length === 0;
+  const remainingKioskIds = (service.kioskIds || []).filter(id =>
+    data("kiosks").some(k => k.kioskId === id && nextProjectIds.includes(k.projectId)));
+  const shouldDeleteRecord = nextProjectIds.length === 0 ||
+    ((service.kioskIds || []).length > 0 && remainingKioskIds.length === 0);
   const kioskCount = kiosksForProject(projectId).length;
   const message = shouldDeleteRecord
     ? `Delete service ${service.title || service.id}? This is its only assigned project.`
@@ -6853,7 +6868,7 @@ async function deleteProjectService(serviceId) {
         body: JSON.stringify({
           ...service,
           projectIds: nextProjectIds,
-          kioskIds: []
+          kioskIds: remainingKioskIds
         })
       });
       state.notice = `Service removed from ${project?.name || projectId}.`;
@@ -6924,15 +6939,9 @@ function updateServiceProjectSelection(projectId, checked) {
   else selected.delete(id);
   state.editor.draft.projectIds = [...selected].filter(Boolean);
 
-  if (state.editor.draft.kioskIds?.length && state.editor.draft.projectIds.length) {
-    const allowedProjects = new Set(state.editor.draft.projectIds);
-    const allowedKiosks = new Set(
-      data("kiosks")
-        .filter((kiosk) => allowedProjects.has(kiosk.projectId))
-        .map((kiosk) => kiosk.kioskId)
-    );
-    state.editor.draft.kioskIds = state.editor.draft.kioskIds.filter((kioskId) => allowedKiosks.has(kioskId));
-  }
+  // Keep explicit kiosk restrictions until the admin changes kiosk selection.
+  // Filtering the last kiosk here silently turns a private service project-wide.
+
 }
 
 function updateServiceKioskSelection(kioskId, checked) {
@@ -7266,8 +7275,8 @@ function editorPayload() {
     const knownKiosks = data("kiosks");
     const knownKioskIds = new Set(knownKiosks.map((kiosk) => kiosk.kioskId));
     draft.kioskIds = Array.isArray(draft.kioskIds)
-      ? draft.kioskIds.map((item) => normalizeKioskCode(item)).filter((kioskId) => knownKioskIds.has(kioskId))
-      : String(draft.kioskIds || "").split(",").map((item) => normalizeKioskCode(item)).filter((kioskId) => knownKioskIds.has(kioskId));
+      ? draft.kioskIds.map((item) => normalizeKioskCode(item)).filter(Boolean)
+      : String(draft.kioskIds || "").split(",").map((item) => normalizeKioskCode(item)).filter(Boolean);
     const kioskProjectIds = knownKiosks
       .filter((kiosk) => draft.kioskIds.includes(kiosk.kioskId))
       .map((kiosk) => kiosk.projectId)
