@@ -1,4 +1,29 @@
-Printing Kiosk rc.22 frontend deployment
+Latest hosted Checkout contact fix (29 November 2026)
+
+The phone payment page now requests optional, hidden contact and email fields
+using Razorpay's documented Web Checkout options. No contact is fabricated or
+stored. Backend verification and order handling are unchanged. This is a hosted
+frontend change; the Mini PC installer and backend service need no update.
+
+From the existing frontend checkout:
+  git pull --ff-only origin main
+  npm test
+  npm run build:production
+
+Publish dist/ to the existing Nginx web root using the existing deployment
+procedure. Keep a copy of the currently served files before publishing, for
+rollback. No Nginx configuration edit or service restart is needed for this fix.
+The asset cache version is now 1.2.20-rc.22-contact.1.
+
+Validation: mocked Checkout option and verification tests pass. Actual Razorpay
+UI acceptance still needs checking on the customer phone after deployment;
+provider-required authentication for a selected payment method may still appear.
+Do not test by interrupting an active customer payment. If a new checkout cannot
+proceed, restore the prior served static files. The previous frontend source was
+ec54bf155592095bbfc83dcdcb3481463c431d3b. No database rollback is involved.
+Docs: https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps/
+
+Historical initial rc.22 deployment instructions (not needed for this contact fix)
 
 From your existing frontend_printingkiosk checkout:
   git status --short

@@ -5729,6 +5729,9 @@ async function startMobileRazorpayPayment() {
       description: checkout.description,
       order_id: checkout.orderId,
       prefill: checkout.prefill || {},
+      // Anonymous kiosk customers need not enter contact details on every job.
+      // Razorpay Web Checkout documents these fields as optional when hidden.
+      hidden: { contact: true, email: true },
       notes: checkout.notes || {},
       image: `${BACKEND_URL}/assets/aarya-innovtech-logo.png`,
       theme: {

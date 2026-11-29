@@ -19,6 +19,7 @@ const skip = new Set([
   ".env",
   "dist",
   "node_modules",
+  "test",
   "digilocker",
   "responsive-checks",
   ".vercel",
