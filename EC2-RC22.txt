@@ -1,0 +1,23 @@
+Printing Kiosk rc.22 frontend deployment
+
+From your existing frontend_printingkiosk checkout:
+  git status --short
+  git pull --ff-only origin main
+  npm run build:production
+
+The build writes dist/ with the production API/public URL, DigiLocker enabled,
+test hooks disabled, no fixed kiosk ID and rc.22 cache versions.
+Publish dist/ to your existing Nginx printingkiosk web root using your existing
+deployment procedure. If Nginx already serves this checkout's dist/, no copy is
+needed. Pulling source or restarting Nginx alone does not publish static files.
+
+Validate configuration, then restart Nginx:
+  sudo nginx -t && sudo systemctl restart nginx
+  sudo systemctl status nginx --no-pager
+
+Deploy the matching backend main and restart its existing backend service too.
+For first-time managed-update server configuration see the backend EC2-RC22.txt.
+Super Admin > Kiosk Updates accepts signed .pkrelease files and only permits
+explicit selection of application-v2 enrolled kiosks. No update is published
+by git pull/build. Existing legacy kiosks are excluded from this new release flow.
+Use the new Mini PC rc.22 installer for first-time automatic enrollment.

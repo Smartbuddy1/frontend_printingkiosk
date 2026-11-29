@@ -26,6 +26,7 @@ const skip = new Set([
   "package-lock.json",
   "build.js",
   "build-production.cjs",
+  "EC2-RC22.txt",
   "DEPLOY-rc4.md", "RELEASE-rc5.md",
   "dev-server.js",
   "vercel.json",
@@ -75,6 +76,7 @@ function addCacheBusters() {
       .replace(/\.\/config\.js(?:\?v=[^"]*)?/g, `./config.js?v=${buildVersion}`)
       .replace(/\.\/ui-icons\.js(?:\?v=[^"]*)?/g, `./ui-icons.js?v=${buildVersion}`)
       .replace(/\.\/app\.js(?:\?v=[^"]*)?/g, `./app.js?v=${buildVersion}`)
+      .replace(/\.\/assets\/managed-updates\.js(?:\?v=[^"]*)?/g, `./assets/managed-updates.js?v=${buildVersion}`)
       .replace(/\.\/super-admin\.js(?:\?v=[^"]*)?/g, `./super-admin.js?v=${buildVersion}`);
 
     fs.writeFileSync(filePath, html);

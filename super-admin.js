@@ -44,7 +44,7 @@ function resolveInitialSuperAdminPage() {
   const hash = (window.location.hash || "").replace(/^#\/?/, "").trim();
   if (hash === "clients") return "kioskAdmins";
   if (hash === "reports" || hash === "report") return "revenue";
-  const validPages = ["dashboard", "kioskAdmins", "projects", "kiosks", "pricing", "revenue", "analytics", "alerts", "services"];
+  const validPages = ["dashboard", "kioskAdmins", "projects", "kiosks", "pricing", "revenue", "analytics", "alerts", "services", "updates"];
   if (validPages.includes(hash)) return hash;
   try {
     const saved = sessionStorage.getItem("super_admin_page");
@@ -175,7 +175,8 @@ const pageGroups = [
       { id: "pricing", label: "Pricing", icon: "pricing" },
       { id: "revenue", label: "Report", icon: "payments" },
       { id: "analytics", label: "Analytics", icon: "activity" },
-      { id: "alerts", label: "Alerts", icon: "alert" }
+      { id: "alerts", label: "Alerts", icon: "alert" },
+      { id: "updates", label: "Kiosk Updates", icon: "download" }
     ]
   }
 ];
@@ -1200,6 +1201,7 @@ function renderCurrentPage() {
 
   if (state.page === "dashboard") return renderDashboard();
   if (state.page === "alerts") return renderAlerts();
+  if (state.page === "updates") return window.ManagedUpdates.render();
   if (state.page === "pricing") return renderPricing();
   if (state.page === "services") return renderKioskServices();
   if (state.page === "revenue") return renderRevenue();
@@ -6128,6 +6130,7 @@ async function superAdminLogin() {
 }
 
 async function handleClick(event) {
+  if(event.target.closest('[data-managed-action]')){await window.ManagedUpdates.click(event);return;}
   const actionTarget = event.target.closest("[data-action]");
   const button = event.target.closest("button");
 
@@ -6231,6 +6234,7 @@ async function handleClick(event) {
   }
 
   if (button.dataset.action === "logout") {
+    window.ManagedUpdates?.reset();
     stopSnapshotPolling();
     stopAdminSocket();
     state.authed = false;
@@ -6474,6 +6478,7 @@ async function handleClick(event) {
 }
 
 async function handleInput(event) {
+  if(event.target.matches('[data-managed-file],[data-managed-kiosk]')){await window.ManagedUpdates.input(event);return;}
   const target = event.target;
 
   if (target.dataset.loginField) {

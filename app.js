@@ -8309,7 +8309,6 @@ function renderPreviewStep() {
 
       <div class="preview-grid">
         ${renderPreviewDocumentPanel(previewClass, paperClass, file, files, details)}
-        ${renderPreviewInfoPanel(details, files)}
         ${renderPreviewControlPanel(details, files)}
         ${typeof isScanService === 'function' && isScanService() ? `${renderScannerFeedback()}${renderScanPopup()}` : ''}
       </div>
@@ -8405,6 +8404,7 @@ function renderPreviewControlPanel(details, files) {
     <aside class="preview-right-sidebar">
       <section class="preview-side-card preview-settings-card">
         <h2>${uiIcon("pricing", 16)} Print Settings</h2>
+        ${renderPreviewInfoPanel(details, files)}
         <div class="preview-settings-list">
           ${files.length > 1 ? `
             <div class="preview-setting-row preview-all-docs-note">

@@ -30947,3 +30947,13 @@ button.ghost-button:hover {
 @media screen and (max-width:640px) {
  body.admin-page #app .super-admin-layout .editor-modal-shell .editor-modal-content .settings-grid { grid-template-columns:minmax(0,1fr) !important; }
 }
+
+/* Remote update controls use the existing responsive admin layout. */
+.managed-updates { display:grid; gap:20px; min-width:0; }
+.managed-updates .module-card { padding:20px; min-width:0; }
+.managed-updates fieldset { border:1px solid #dce3ee; border-radius:10px; padding:14px; margin:16px 0; min-width:0; }
+.managed-kiosk-choices { display:grid; gap:12px; }
+.managed-kiosk-choices label { display:flex; align-items:center; gap:8px; flex-wrap:wrap; overflow-wrap:anywhere; }
+.managed-updates input[type=file] { max-width:100%; }
+.managed-updates .flow-actions { display:flex; gap:10px; flex-wrap:wrap; }
+.managed-updates td { overflow-wrap:anywhere; }
