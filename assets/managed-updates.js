@@ -3,7 +3,7 @@
   'use strict';
   const policy='application-v2', format='printing-kiosk-files-v1';
   let payload=null, selected=new Set(), busy=false, message='', error='', generation=0;
-  const eligible=()=>data('kiosks').filter(k=>k.managedUpdateEnabled && k.managedUpdatePolicy===policy && (!payload || k.managedUpdateChannel===payload.manifest.channel));
+  const eligible=()=>data('kiosks').filter(k=>k.managedUpdateEnabled && k.managedUpdatePolicy===policy && (!payload || (k.managedUpdateChannel===payload.manifest.channel && (k.managedUpdateSigningKeyIds||['primary']).includes(payload.manifest.signingKeyId) && !(k.kioskId==='KIOSK-01'&&payload.manifest.signingKeyId!=='primary'))));
   const rows=()=>data('releases').filter(r=>r.format===format && r.policy===policy);
   const recent=k=>{const t=Date.parse(k.managedUpdateLastCheckAt);return Number.isFinite(t)&&Date.now()-t>=0&&Date.now()-t<120000;};
   const e=s=>escapeHtml(String(s??''));
@@ -22,7 +22,7 @@
           </label>
           ${payload?`<p><strong>${e(payload.manifest.version)}</strong> · ${e(payload.manifest.channel)} · ${(payload.manifest.sizeBytes/1048576).toFixed(1)} MB</p><p>${e(payload.manifest.notes||'')}</p>`:'<p class="helper-text">Choose the .pkrelease produced with the release signing tool.</p>'}
           <fieldset ${busy?'disabled':''}><legend>Choose kiosks</legend>
-          <div class="managed-kiosk-choices">${kiosks.map(k=>`<label><input type="checkbox" data-managed-kiosk="${e(k.kioskId)}" ${selected.has(k.kioskId)?'checked':''} /> <strong>${e(k.kioskId)}</strong> ${e(k.name)} <small>${recent(k)?'Recent check-in':'No recent check-in'}</small></label>`).join('')||'<p>No compatible enrolled kiosks for this release channel.</p>'}</div></fieldset>
+          <div class="managed-kiosk-choices">${kiosks.map(k=>`<label><input type="checkbox" data-managed-kiosk="${e(k.kioskId)}" ${selected.has(k.kioskId)?'checked':''} /> <strong>${e(k.kioskId)}</strong> ${e(k.name)} <small>${recent(k)?'Recent check-in':'No recent check-in'}</small></label>`).join('')||'<p>No compatible enrolled kiosks for this release. Check that the new setup is installed and has checked in.</p>'}</div></fieldset>
           <div class="flow-actions"><button class="primary-button" data-managed-action="publish" ${busy||!payload||!selected.size?'disabled':''}>${busy?'Working…':'Publish to selected kiosks'}</button><button class="ghost-button" data-managed-action="refresh" ${busy?'disabled':''}>Refresh status</button><button class="ghost-button" data-managed-action="reset" ${busy?'disabled':''}>Clear</button></div>
           <p class="helper-text">Publishing queues the update. It installs when the kiosk is online and idle, with no pending payment or print job.</p>
         </section>
