@@ -399,6 +399,45 @@
   width: min(24vmin, 232px);
 }
 
+/* Provider QR cards may be portrait images. Preserve their natural proportions
+   and quiet zone instead of squeezing the complete card into a small square. */
+#app .customer-shell .payment-stage {
+  grid-template-rows: auto auto auto;
+  overflow-y: auto;
+}
+
+#app .customer-shell .payment-stage .payment-kiosk-panel {
+  height: auto;
+  min-height: min-content;
+  overflow: visible;
+  align-self: start;
+}
+
+.customer-shell .payment-stage .payment-qr-code {
+  width: min(100%, 360px);
+  height: auto;
+  min-width: 0;
+  justify-self: center;
+  padding: 12px;
+  background: #fff;
+}
+
+.customer-shell .payment-stage .payment-qr-code img,
+.customer-shell .payment-stage .payment-qr-code svg {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: min(44vh, 420px);
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.customer-shell .payment-stage .payment-qr-code svg {
+  width: min(280px, 100%);
+  aspect-ratio: 1;
+}
+
 .customer-shell .payment-loading-state,
 .customer-shell .payment-success-state {
   align-items: center;

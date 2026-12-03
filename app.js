@@ -3980,7 +3980,7 @@ function customerInternetBlockStatus() {
   if (navigator.onLine !== false && state.internetOnline === null) {
     return printerIssueStatus("checking-internet", "Connecting", "Please wait while the kiosk checks its connection.", "checking");
   }
-  return printerIssueStatus("no-internet", "No Internet", "This kiosk has lost its internet connection. Please contact staff.", "error");
+  return printerIssueStatus("no-internet", "Offline", "Please wait for the connection to return.", "error");
 }
 
 function userFacingConnectionMessage(message, fallback) {
@@ -7615,7 +7615,7 @@ function renderCustomer() {
   return `
     <div class="customer-layout nmc-kiosk-layout upload-focused no-step-rail">
       <section class="content">
-        ${state.step === 0 && state.offlinePaymentRecovery ? `<div class="module-card" role="status"><h2>Checking your payment</h2><p>${state.offlinePaymentRecovery.expired ? "Your documents have been cleared for privacy. Please ask staff to check the payment and arrange printing or a refund." : "Connection was interrupted. Please wait here. Printing will start after payment is confirmed. Do not pay again."}</p><p>Reference: ${escapeHtml(state.offlinePaymentRecovery.jobId)}</p></div>` : ""}
+        ${state.step === 0 && state.offlinePaymentRecovery && !customerInternetBlockStatus() ? `<div class="module-card" role="status"><h2>Checking your payment</h2><p>${state.offlinePaymentRecovery.expired ? "Your documents have been cleared for privacy. Please ask staff to check the payment and arrange printing or a refund." : "Please wait while payment is verified. Do not pay again."}</p><p>Reference: ${escapeHtml(state.offlinePaymentRecovery.jobId)}</p></div>` : ""}
         ${renderCustomerStep()}
       </section>
     </div>
