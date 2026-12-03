@@ -5599,13 +5599,15 @@ async function reconcileOfflinePayment() {
 }
 
 async function checkKioskPaymentStatus({ rerender = true } = {}) {
+  if (state.paymentReconnectDeadline && checkCustomerInactivityDeadline()) return false;
   if (!state.paymentOrder?.paymentId && !state.activeJobId) {
     return false;
   }
 
   const paymentJobId = state.activeJobId;
   const paymentOrder = state.paymentOrder;
-  const response = await fetch(`${BACKEND_URL}/api/print/status/${encodeURIComponent(currentJobId())}`);
+  const response = await fetch(`${BACKEND_URL}/api/print/status/${encodeURIComponent(currentJobId())}`,
+    { cache: "no-store", signal: AbortSignal.timeout(10000) });
   const payload = await response.json().catch(() => ({}));
 
   if (!response.ok) {
@@ -5616,6 +5618,7 @@ async function checkKioskPaymentStatus({ rerender = true } = {}) {
   if (settleOfflinePayment(paymentJobId, payload)) return true;
   // A response from an explicitly cancelled customer's order cannot revive it.
   if (state.activeJobId !== paymentJobId || state.paymentOrder !== paymentOrder) return false;
+  if (state.paymentReconnectDeadline && checkCustomerInactivityDeadline()) return false;
   if (state.paymentStatus === "Success") return true;
   if (payload.paymentStatus === "Payment Success") {
     stopPaymentPolling();
@@ -5633,6 +5636,13 @@ async function checkKioskPaymentStatus({ rerender = true } = {}) {
   // get a fresh one on screen automatically instead of leaving the dead QR up.
   if (payload.paymentStatus === "Payment Failed" && state.step === 3 && state.paymentStatus === "Waiting") {
     stopPaymentPolling();
+    if (state.paymentReconnectDeadline) {
+      state.paymentStatus = "Failed";
+      state.paymentStatusMessage = "Payment was not completed.";
+      state.paymentError = "";
+      render();
+      return true;
+    }
     state.paymentStatus = "Creating";
     state.paymentStatusMessage = "That payment attempt failed. Getting a new QR code...";
     state.paymentError = "";
@@ -5651,16 +5661,27 @@ async function checkKioskPaymentStatus({ rerender = true } = {}) {
 
 function startPaymentPolling() {
   stopPaymentPolling();
-  state.paymentPoller = setInterval(() => {
-    checkKioskPaymentStatus({ rerender: false }).catch((error) => {
+  state.paymentPoller = setInterval(() => { void pollCurrentPayment(); }, PAYMENT_STATUS_POLL_MS);
+  void pollCurrentPayment();
+}
+
+async function pollCurrentPayment() {
+  if (state.paymentStatusRequest || state.step !== 3 || !state.activeJobId || state.paymentStatus === "Success") return;
+  const request = { jobId: state.activeJobId, order: state.paymentOrder };
+  state.paymentStatusRequest = request;
+  try {
+    await checkKioskPaymentStatus({ rerender: false });
+  } catch (error) {
+    if (state.activeJobId !== request.jobId || state.paymentOrder !== request.order || state.paymentStatus === "Success") return;
+    // Keep the same job/QR and its countdown through a connection interruption.
+    // Availability is shown by the Offline badge, not a raw network error.
+    if (!state.paymentReconnectDeadline) {
       state.paymentError = error.message || "Unable to check payment status.";
       render();
-    });
-  }, PAYMENT_STATUS_POLL_MS);
-  checkKioskPaymentStatus({ rerender: false }).catch((error) => {
-    state.paymentError = error.message || "Unable to check payment status.";
-    render();
-  });
+    }
+  } finally {
+    if (state.paymentStatusRequest === request) state.paymentStatusRequest = null;
+  }
 }
 
 async function loadMobilePayment() {
@@ -6664,6 +6685,8 @@ function customerInactivityScreenKey() {
     return "privacyPolicy";
   }
 
+  if (state.step === 3 && state.paymentReconnectDeadline && state.paymentStatus !== "Success") return "payment";
+
   if (window.DigilockerUI?.isActive()) {
     return window.DigilockerUI.inactivityScreenKey();
   }
@@ -6731,6 +6754,7 @@ function scheduleCustomerInactivityTimer() {
   const featureDeadline = window.DigilockerUI?.isActive()
     ? window.DigilockerUI.inactivityDeadline?.() : null;
   state.customerInactivityDeadline = Math.min(Date.now() + timeoutMs, featureDeadline || Infinity,
+    state.paymentStatus !== 'Success' ? (state.paymentReconnectDeadline || Infinity) : Infinity,
     state.paymentStatus !== 'Success' ? (state.scanPaymentDeadline || Infinity) : Infinity);
   state.customerInactivityTimer = window.setTimeout(checkCustomerInactivityDeadline, Math.max(0, state.customerInactivityDeadline - Date.now()));
   updateCustomerIdleNotice();
@@ -9027,7 +9051,7 @@ function renderPaymentStep() {
             <p class="helper-text">${escapeHtml(state.paymentStatusMessage || (freePrint ? "Sending document to printer..." : "Creating payment QR..."))}</p>
           </div>
         `}
-        ${state.paymentError ? `<div class="empty-note" style="margin-top: 14px;">${escapeHtml(state.paymentError)}</div>` : ""}
+        ${state.paymentError && !customerInternetBlockStatus() ? `<div class="empty-note" style="margin-top: 14px;">${escapeHtml(state.paymentError)}</div>` : ""}
         </div>
         ` : ""}
         <div class="payment-tracking-card module-card" aria-live="polite">
@@ -9167,6 +9191,19 @@ function initInternetStatusIpc() {
     state.internetOnline = online;
     state.internetCheckedAt = checkedAt;
 
+    if (state.mode === "customer" && state.step === 3 && state.activeJobId && state.paymentStatus !== "Success") {
+      if (online === false) {
+        if (!state.paymentReconnectDeadline) {
+          state.paymentReconnectDeadline = Math.min(state.customerInactivityDeadline || Infinity,
+            state.scanPaymentDeadline || Infinity, Date.now() + CUSTOMER_INACTIVITY_TIMEOUTS.payment);
+        }
+        state.paymentError = "";
+        render();
+        if (state.step === 3 && !state.paymentPoller) startPaymentPolling();
+        return;
+      }
+      if (online === true && state.paymentReconnectDeadline) void pollCurrentPayment();
+    }
     if (online === false && state.mode === "customer" && state.paymentStatus !== "Success" &&
         (state.step > 0 || window.DigilockerUI?.isActive())) {
       preserveOfflinePayment();
@@ -15589,6 +15626,8 @@ function addJob(printStatus, failureReason = state.printError) {
 }
 
 function resetCustomer() {
+  state.paymentReconnectDeadline = 0;
+  state.paymentStatusRequest = null;
   if (state.offlinePaymentRecovery?.expired) clearOfflinePaymentRecovery();
   state.printBatchAttempt = 0; state.printBatchRetryAttempt = 0;
   state.localPrintReceipts = null;
