@@ -8210,19 +8210,15 @@ function renderFormTemplateStep() {
       <div class="forms-v2-grid" data-forms-list-grid="true">
         ${visibleTemplates.length ? visibleTemplates.map((template, index) => {
     const templateTitle = localizedTemplateText(template, "title");
-    const templateDescription = localizedTemplateText(template, "description") || "Official government form for processing.";
-    const documentKind = templateDocumentKind(template.documentType || template.imageUrl) === "pdf" ? "PDF" : "DOC";
 
     return `
           <article class="forms-v2-card" data-template="${escapeHtml(template.id)}">
             <div class="forms-v2-card-body" data-template="${escapeHtml(template.id)}">
               <div class="forms-v2-card-icon-container">
                 ${renderFormTemplateIcon(template, index)}
-                <span class="forms-v2-pdf-badge">${escapeHtml(documentKind)}</span>
               </div>
               <div class="forms-v2-card-content">
                 <h3>${escapeHtml(templateTitle)}</h3>
-                <p>${escapeHtml(templateDescription)}</p>
               </div>
             </div>
             <div class="forms-v2-card-footer forms-v2-card-footer--actions-only">
