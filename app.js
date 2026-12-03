@@ -3976,8 +3976,9 @@ function customerKioskBlockStatus() {
 // and it's checked first everywhere printer status is checked so the two
 // can never show contradictory Online/Offline at the same time.
 function customerInternetBlockStatus() {
-  if (navigator.onLine !== false && state.internetOnline === true) return null;
-  if (navigator.onLine !== false && state.internetOnline === null) {
+  const browserOffline = typeof window.kioskInternetStatus?.onUpdate !== "function" && navigator.onLine === false;
+  if (!browserOffline && state.internetOnline === true) return null;
+  if (!browserOffline && state.internetOnline === null) {
     return printerIssueStatus("checking-internet", "Connecting", "Please wait while the kiosk checks its connection.", "checking");
   }
   return printerIssueStatus("no-internet", "Offline", "Please wait for the connection to return.", "error");
@@ -9232,7 +9233,8 @@ function initInternetStatusIpc() {
   window.addEventListener("online", () => update(nativeMonitor ? null : true));
   if (nativeMonitor) window.kioskInternetStatus.onUpdate(status => {
     if (!status || typeof status.online !== "boolean") return;
-    update(navigator.onLine === false ? false : status.online, status.checkedAt || new Date().toISOString());
+    // Fresh external reachability outranks Windows/browser adapter heuristics.
+    update(status.online, status.checkedAt || new Date().toISOString());
   });
 }
 
