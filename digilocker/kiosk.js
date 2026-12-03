@@ -13,7 +13,6 @@
   const h = value => String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
   function redraw() { render(); }
   function isLocker(service) { return service?.mode === "digilocker" || String(service?.id || "").toLowerCase() === "digilocker" || /^digi[ -]?locker$/i.test(String(service?.title || "").trim()); }
-  function normalService() { const available = customerServices().filter(s => !isLocker(s) && s.mode !== "scan" && s.id !== "scan" && !isFormTemplateService(s.id)); return available.find(s => s.id === "print") || available[0]; }
   function kioskPermitted() { return config.preview === true || (Array.isArray(services) && services.some(s => isLocker(s) && serviceAvailableForKiosk(s))); }
   async function request(suffix, options = {}, current = session) {
     if (!current) throw new Error("SESSION_ENDED");
@@ -155,7 +154,7 @@
   }
   async function start(serviceId) {
     if (!kioskPermitted()) return;
-    const service = serviceId ? services.find(s => s.id === serviceId && isLocker(s) && serviceAvailableForKiosk(s)) : serviceDefinition(); if (!service || !normalService() || !printerReadyForCustomerFlow()) return;
+    const service = serviceId ? services.find(s => s.id === serviceId && isLocker(s) && serviceAvailableForKiosk(s)) : serviceDefinition(); if (!service || !printerReadyForCustomerFlow()) return;
     cancel(); const epoch = generation;
     clearCurrentFile(); stopUploadPolling(); stopPaymentPolling();
     state.selectedService = service.id; applyServicePrintDefaults(service); state.step = 1; state.activeJobId = null;
@@ -237,15 +236,13 @@
   }
 
   function renderButton() {
-    if (state.mode !== "customer" || !normalService() || !kioskPermitted()) return "";
+    if (state.mode !== "customer" || !kioskPermitted()) return "";
     return `<button type="button" class="dl-launch" data-digilocker="start" ${printerReadyForCustomerFlow()?"":"disabled"} aria-label="Print from DigiLocker"><img src="${h(config.assetBase || "/")}assets/digilocker-official.svg" alt="DigiLocker" width="220" height="44"></button>`;
   }
   function serviceAvailable() {
     const assignedService = Array.isArray(services)
       && services.some((service) => isLocker(service) && serviceAvailableForKiosk(service));
-    const hasUploadService = Array.isArray(services)
-      && services.some((service) => !isLocker(service) && service.mode !== "scan" && service.id !== "scan" && serviceAvailableForKiosk(service) && !isFormTemplateService(service.id));
-    return Boolean(config.enabled && state.mode === "customer" && hasUploadService && (assignedService || config.preview === true));
+    return Boolean(config.enabled && state.mode === "customer" && (assignedService || config.preview === true));
   }
   function serviceDefinition() {
     const assignedService = Array.isArray(services)
@@ -355,7 +352,7 @@
       const deadline = Date.now() + 15000;
       const resume = () => {
         if (!resumePending || !active) return;
-        if (normalService() && printerReadyForCustomerFlow()) { void start(); return; }
+        if (serviceDefinition() && printerReadyForCustomerFlow()) { void start(); return; }
         if (Date.now() >= deadline) { fail("unavailable"); return; }
         resumeTimer = setTimeout(resume, 100);
       };

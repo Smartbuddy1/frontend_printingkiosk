@@ -75,6 +75,7 @@ function addCacheBusters() {
       .replace(/\.\/responsive\.css(?:\?v=[^"]*)?/g, `./responsive.css?v=${buildVersion}`)
       .replace(/\.\/scanner\.(css|js)(?:\?v=[^"]*)?/g, (_, ext) => `./scanner.${ext}?v=${buildVersion}`)
       .replace(/\.\/config\.js(?:\?v=[^"]*)?/g, `./config.js?v=${buildVersion}`)
+      .replace(/\.\/digilocker\/(runtime|kiosk)\.(js|css)(?:\?v=[^"]*)?/g, (_, name, ext) => `./digilocker/${name}.${ext}?v=${buildVersion}`)
       .replace(/\.\/ui-icons\.js(?:\?v=[^"]*)?/g, `./ui-icons.js?v=${buildVersion}`)
       .replace(/\.\/app\.js(?:\?v=[^"]*)?/g, `./app.js?v=${buildVersion}`)
       .replace(/\.\/assets\/managed-updates\.js(?:\?v=[^"]*)?/g, `./assets/managed-updates.js?v=${buildVersion}`)

@@ -59,6 +59,9 @@ const state = {
   page: resolveInitialSuperAdminPage(),
   snapshot: null,
   snapshotPoller: null,
+  digilockerProviderStatus: "checking",
+  digilockerStatusCheckedAt: 0,
+  digilockerStatusLoading: false,
   loading: false,
   notice: "",
   error: "",
@@ -773,6 +776,7 @@ async function loadSnapshot({ quiet = false } = {}) {
   try {
     const snapshot = await fetchJson("/api/super-admin/snapshot");
     state.snapshot = snapshot;
+    void refreshDigiLockerProviderStatus();
     state.pricingDraft = clone(snapshot.data?.pricing || {});
     if (!quiet) state.error = "";
   } catch (error) {
@@ -784,6 +788,40 @@ async function loadSnapshot({ quiet = false } = {}) {
   state.loading = false;
   if ((state.authed || !state.loginError) && !state.editor && !state.pricingEditor) {
     render();
+  }
+}
+
+function renderDigiLockerProviderStatus() {
+  const status = state.digilockerProviderStatus;
+  const title = status === "ready" ? "DigiLocker connected" : status === "unavailable"
+    ? "DigiLocker temporarily unavailable" : status === "unknown" ? "DigiLocker status unavailable" : "Checking DigiLocker connection";
+  const detail = status === "ready" ? "Enabled services use this connection automatically on their assigned kiosks."
+    : status === "unavailable" ? "The shared backend connection needs attention. Kiosk assignments are unchanged."
+    : status === "unknown" ? "Could not verify the shared connection. This does not require another kiosk activation."
+    : "Checking the shared backend connection; no separate kiosk activation is needed.";
+  return `<div class="dl-admin-provider-note" data-digilocker-provider-status role="status"><span class="dl-admin-status-dot"></span><span><strong>${title}</strong><small>${detail}</small></span></div>`;
+}
+
+async function refreshDigiLockerProviderStatus() {
+  if (state.digilockerStatusLoading || Date.now() - state.digilockerStatusCheckedAt < 30000) return;
+  state.digilockerStatusLoading = true;
+  try {
+    // Public readiness only: do not send the admin token to the callback service.
+    const response = await fetch(`${REAL_BACKEND_URL}/api/digilocker/health`, {
+      cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(5000)
+    });
+    const result = await response.json();
+    state.digilockerProviderStatus = response.ok && result.service === "printing-kiosk-digilocker" && typeof result.ready === "boolean"
+      ? (result.ready ? "ready" : "unavailable") : "unknown";
+  } catch {
+    state.digilockerProviderStatus = "unknown";
+  } finally {
+    state.digilockerStatusLoading = false;
+    state.digilockerStatusCheckedAt = Date.now();
+    // Update only this note, preserving any unsaved editor fields and focus.
+    for (const note of document.querySelectorAll("[data-digilocker-provider-status]")) {
+      note.outerHTML = renderDigiLockerProviderStatus();
+    }
   }
 }
 
@@ -5053,13 +5091,14 @@ function renderKioskServicePanel(kiosk, search = "") {
         <div class="dl-admin-setup-copy">
           <span class="dl-admin-kicker">Per-kiosk setup</span>
           <strong>${assignedDigiLocker ? "DigiLocker service assigned" : "DigiLocker is not assigned"}</strong>
-          <span>${assignedDigiLocker?.enabled === false ? "The service is currently disabled for this kiosk." : assignedDigiLocker ? "The kiosk option is enabled; live sign-in still needs provider setup." : "Assign the service to show the DigiLocker option to customers."}</span>
+          <span>${assignedDigiLocker?.enabled === false ? "The service is currently disabled for this kiosk." : assignedDigiLocker ? "Assigned and enabled. No separate kiosk activation is needed." : "Assign the service to show the DigiLocker option to customers."}</span>
         </div>
         <span class="dl-admin-status ${assignedDigiLocker?.enabled !== false && assignedDigiLocker ? "is-enabled" : "is-off"}">${assignedDigiLocker?.enabled !== false && assignedDigiLocker ? "Enabled" : "Not enabled"}</span>
         ${assignedDigiLocker
-          ? `<button class="secondary-button small-button" data-service-kiosk="${escapeHtml(kiosk.kioskId)}" data-kiosk-digilocker-edit="${escapeHtml(assignedDigiLocker.id)}">Configure</button>`
+          ? `<button class="secondary-button small-button" data-service-kiosk="${escapeHtml(kiosk.kioskId)}" data-kiosk-digilocker-edit="${escapeHtml(assignedDigiLocker.id)}">Manage service</button>`
           : `<button class="secondary-button small-button" data-kiosk-digilocker-create="${escapeHtml(kiosk.kioskId || "")}">Set up DigiLocker</button>`}
       </section>
+      ${renderDigiLockerProviderStatus()}
       <div class="kiosk-service-modal-list kiosk-service-page-list" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px;">
         ${kioskServices.length ? kioskServices.map((service) => renderKioskScopedServiceRow(service, kiosk)).join("") : `
           <div class="empty-note">No services are assigned to this kiosk.</div>
@@ -5596,7 +5635,7 @@ function renderKioskCustomerSettingsEditor(draft) {
   const lockerService = kiosk.kioskId ? servicesForKiosk(kiosk).find((service) => service.mode === "digilocker") : null;
   const lockerEnabled = Boolean(lockerService && lockerService.enabled !== false);
   const lockerAction = lockerService
-    ? `<button type="button" class="secondary-button small-button" data-service-kiosk="${escapeHtml(kiosk.kioskId)}" data-kiosk-digilocker-edit="${escapeHtml(lockerService.id)}">Configure service</button>`
+    ? `<button type="button" class="secondary-button small-button" data-service-kiosk="${escapeHtml(kiosk.kioskId)}" data-kiosk-digilocker-edit="${escapeHtml(lockerService.id)}">Manage service</button>`
     : `<button type="button" class="secondary-button small-button" data-kiosk-digilocker-create="${escapeHtml(kiosk.kioskId || "")}" ${data("kiosks").some((item) => item.kioskId === kiosk.kioskId) ? "" : "disabled"}>Set up DigiLocker</button>`;
 
   return `
@@ -5607,8 +5646,8 @@ function renderKioskCustomerSettingsEditor(draft) {
         <span class="dl-admin-status ${lockerEnabled ? "is-enabled" : "is-off"}">${lockerEnabled ? "Enabled" : lockerService ? "Disabled" : "Not assigned"}</span>
       </div>
       <p>Assign DigiLocker as a customer service for this kiosk. Customers scan a QR code, choose documents on their phone, then continue with the usual preview and print settings.</p>
-      <div class="dl-admin-provider-note"><span class="dl-admin-status-dot"></span><span><strong>Provider setup pending</strong><small>Approved API credentials are configured separately on the backend. This screen never stores provider secrets.</small></span></div>
-      <div class="dl-admin-setup-action">${lockerAction}<span>${lockerEnabled ? "Use Configure service to turn it off or change its assignment." : "Set up the service and select this kiosk in Kiosk Assignment."}</span></div>
+      ${renderDigiLockerProviderStatus()}
+      <div class="dl-admin-setup-action">${lockerAction}<span>${lockerEnabled ? "Use Manage service to turn it off or change its assignment." : "Set up the service and select this kiosk in Kiosk Assignment."}</span></div>
     </section>
     <section class="kiosk-settings-panel">
       <div class="section-heading">
@@ -5745,7 +5784,7 @@ function renderServiceEditor() {
           </div>
         </section>
         ${state.editor.kioskId ? `<p class="helper-text">Assigned to ${escapeHtml(state.editor.kioskId)}. Changes here apply only to this kiosk.</p>` : renderServiceProjectSelector(draft) + renderServiceKioskSelector(draft)}
-        ${draft.mode === "digilocker" ? `<section class="dl-admin-setup-card dl-admin-service-setup"><div class="dl-admin-setup-heading"><img src="./assets/digilocker-official.svg" alt="DigiLocker" /><div><span class="dl-admin-kicker">Customer service</span><h2>DigiLocker setup</h2></div><span class="dl-admin-status ${draft.enabled === false ? "is-off" : "is-enabled"}">${draft.enabled === false ? "Disabled" : "Enabled"}</span></div><p>This service appears only on the kiosks selected above. The customer option can be prepared now; live sign-in will remain unavailable until provider credentials are configured.</p><div class="dl-admin-provider-note"><span class="dl-admin-status-dot"></span><span><strong>Provider credentials are pending</strong><small>Set API Setu / DigiLocker credentials on the backend. Do not enter secrets in kiosk or browser settings.</small></span></div></section>` : ""}
+        ${draft.mode === "digilocker" ? `<section class="dl-admin-setup-card dl-admin-service-setup"><div class="dl-admin-setup-heading"><img src="./assets/digilocker-official.svg" alt="DigiLocker" /><div><span class="dl-admin-kicker">Customer service</span><h2>DigiLocker setup</h2></div><span class="dl-admin-status ${draft.enabled === false ? "is-off" : "is-enabled"}">${draft.enabled === false ? "Disabled" : "Enabled"}</span></div><p>This service appears only on the kiosks selected above. Save this enabled service with its kiosk assignment. No separate activation is needed for each kiosk.</p>${renderDigiLockerProviderStatus()}</section>` : ""}
         ${draft.mode === "template" ? `<div class="template-editor-section compact-template-section">
           <div class="template-editor-header">
             <div>
