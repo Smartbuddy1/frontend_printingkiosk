@@ -10100,6 +10100,13 @@ function kioskPrinterHealthAlerts(kiosk = {}) {
   const printerHealth = kiosk.printerHealth && typeof kiosk.printerHealth === "object"
     ? kiosk.printerHealth
     : null;
+  // Lost kiosk connectivity makes old hardware readings historical, not live.
+  if (kiosk.status === 'offline' || kiosk.internetOnline === false) {
+    return [{title: `${kioskId} - Kiosk Offline`, detail: `This kiosk is offline or turned off.${kiosk.lastOnline ? ` Last seen: ${formatDateTime(kiosk.lastOnline)}.` : ''}`, tone:'bad', source:'kiosk', category:'network', kioskId, lastUpdated:kiosk.lastOnline || ''}];
+  }
+  if (printerHealth?.workOffline) {
+    return [{title:`${kioskId} - Printer Offline`,detail:kiosk.printerErrorMessage || printerHealth.errorMessage || 'The printer is set to offline.',tone:'bad',source:'printer',category:'network',kioskId,lastUpdated:printerHealth.lastUpdated || kiosk.lastOnline || ''}];
+  }
   const alerts = [];
 
   if (printerHealth) {
@@ -10139,39 +10146,11 @@ function kioskPrinterHealthAlerts(kiosk = {}) {
     if (queueError) add("queue", "Print queue blocked", printerHealth.errorMessage || "clear the Windows print queue");
   }
 
-  // Only fall back to the generic "Kiosk Offline" alert when there is no specific
-  // printer-hardware reading to report. Admins should always see the exact reading
-  // (door open, paper jam, ...) when it's known — never have it masked by network
-  // status. The generic message is reserved for when the kiosk PC itself can't be
-  // reached and there's nothing more specific to say.
-  if (alerts.length === 0 && kiosk.status === "offline") {
-    return [{
-      title: `${kioskId} - Kiosk Offline`,
-      detail: `This kiosk is offline or turned off.${kiosk.lastOnline ? ` Last seen: ${formatDateTime(kiosk.lastOnline)}.` : ""}`,
-      tone: "bad",
-      source: "kiosk",
-      category: "network",
-      kioskId,
-      lastUpdated: kiosk.lastOnline || ""
-    }];
-  }
-
-  // The kiosk PC itself is online (heartbeat is fine) but the backend's own
-  // computed printerReady flag says no usable printer is connected/ready,
-  // and none of the specific hardware checks above happened to fire (e.g.
-  // there's simply no printer plugged in at all, so paper/toner/door flags
-  // are all "Unknown" rather than a concrete fault). Without this, that case
-  // fell through to zero alerts and the kiosk looked fully healthy.
-  if (alerts.length === 0 && kiosk.printerReady === false) {
-    return [{
-      title: `${kioskId} - Printer Not Connected`,
-      detail: `${kiosk.printerErrorMessage || "No printer is connected or ready on this kiosk."}`,
-      tone: "bad",
-      source: "printer",
-      category: "queue",
-      kioskId,
-      lastUpdated: (printerHealth && printerHealth.lastUpdated) || kiosk.lastOnline || ""
-    }];
+  if (alerts.length === 0 && (kiosk.printerReady === false || printerHealth?.online === false)) {
+    const detail = kiosk.printerErrorMessage || printerHealth?.errorMessage || 'Printer readiness is not confirmed.';
+    const checking = printerHealth?.checking || printerHealth?.available === false;
+    const disconnected = !checking && (printerHealth?.online === false || /offline|not connected|disconnected|not found|no printer|unreachable/i.test(detail));
+    return [{title:`${kioskId} - ${checking ? 'Printer Status Unknown' : disconnected ? 'Printer Offline / Not Connected' : 'Printer Not Ready'}`,detail,tone:'bad',source:'printer',category:checking ? 'unknown' : disconnected ? 'network' : 'service',kioskId,lastUpdated:printerHealth?.lastUpdated || kiosk.lastOnline || ''}];
   }
 
   return alerts;
@@ -11124,66 +11103,50 @@ function render7DayRevenueChart(series = []) {
   `;
 }
 
+function kioskStatusDistribution(kiosks = [], alerts = []) {
+  const counts = {total:0, normal:0, offline:0, paper:0, tonerQueue:0, service:0, unknown:0};
+  const seen = new Set();
+  for (const kiosk of kiosks) {
+    const id = kiosk.kioskId;
+    if (id && seen.has(id)) continue;
+    if (id) seen.add(id);
+    counts.total++;
+    const categories = new Set(alerts.filter(a => a.kioskId === id).map(a => a.category));
+    const h = kiosk.printerHealth || {};
+    const bucket = kiosk.status === 'offline' || kiosk.internetOnline === false || categories.has('network') ? 'offline'
+      : categories.has('paper') ? 'paper'
+      : categories.has('toner') || categories.has('queue') ? 'tonerQueue'
+      : categories.has('service') || kiosk.status === 'maintenance' ? 'service'
+      : categories.has('unknown') || h.checking || h.available === false ? 'unknown'
+      : kiosk.status === 'online' && (kiosk.printerReady === true || h.ready === true || h.online === true) ? 'normal' : 'unknown';
+    counts[bucket]++;
+  }
+  return counts;
+}
+
 function renderKioskStatusDonutChart(counts = {}) {
-  const {
-    total = 1,
-    normal = 0,
-    offline = 1,
-    paper = 0,
-    tonerQueue = 0
-  } = counts;
-
-  const totalCalc = Math.max(1, total);
-  const C = 238.76;
-
-  const segments = [
-    { label: "Normal", val: normal, color: "#10b981" },
-    { label: "Offline", val: offline, color: "#ef4444" },
-    { label: "Paper/Jam", val: paper, color: "#f59e0b" },
-    { label: "Toner/Queue", val: tonerQueue, color: "#3b82f6" }
-  ].filter(s => s.val > 0);
-
-  let currentOffset = 0;
-  const circlesHTML = segments.length ? segments.map(seg => {
-    const len = (seg.val / totalCalc) * C;
-    const dashArray = `${len} ${C - len}`;
-    const dashOffset = -currentOffset;
-    currentOffset += len;
-    return `<circle cx="50" cy="50" r="38" fill="none" stroke="${seg.color}" stroke-width="12" stroke-dasharray="${dashArray}" stroke-dashoffset="${dashOffset}" />`;
-  }).join("") : `<circle cx="50" cy="50" r="38" fill="none" stroke="#e2e8f0" stroke-width="12" />`;
-
-  return `
-    <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%;">
-      <div style="position: relative; width: 170px; height: 170px; margin: 12px 0;">
-        <svg viewBox="0 0 100 100" style="width: 100%; height: 100%; transform: rotate(-90deg);">
-          <circle cx="50" cy="50" r="38" fill="none" stroke="#f1f5f9" stroke-width="12" />
-          ${circlesHTML}
-        </svg>
-        <div style="position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;">
-          <strong style="font-size: 24px; font-weight: 800; color: #0f172a; line-height: 1;">${total}</strong>
-          <span style="font-size: 11px; color: #64748b; font-weight: 600; margin-top: 3px;">Total Kiosks</span>
-        </div>
-      </div>
-      <div class="status-pills-row" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; width: 100%; margin-top: 16px;">
-        <div class="status-pill-item active">
-          <span>● Normal</span>
-          <strong>${normal}</strong>
-        </div>
-        <div class="status-pill-item inactive">
-          <span>● Offline</span>
-          <strong>${offline}</strong>
-        </div>
-        <div class="status-pill-item maint">
-          <span>● Paper/Jam</span>
-          <strong>${paper}</strong>
-        </div>
-        <div class="status-pill-item paper-low">
-          <span>● Toner/Queue</span>
-          <strong>${tonerQueue}</strong>
-        </div>
-      </div>
+  const total = counts.total || 0, totalCalc = Math.max(1,total), C = 238.76;
+  const buckets = [
+    {label:'Normal',key:'normal',color:'#10b981',css:'active'},
+    {label:'Offline',key:'offline',color:'#ef4444',css:'inactive'},
+    {label:'Paper/Jam',key:'paper',color:'#f59e0b',css:'maint'},
+    {label:'Toner/Queue',key:'tonerQueue',color:'#3b82f6',css:'paper-low'},
+    {label:'Service',key:'service',color:'#8b5cf6',css:'maint'},
+    {label:'Unknown',key:'unknown',color:'#94a3b8',css:''}
+  ];
+  let offset = 0;
+  const circles = buckets.filter(b => counts[b.key] > 0).map(b => {
+    const len = counts[b.key] / totalCalc * C, start = offset; offset += len;
+    return `<circle cx="50" cy="50" r="38" fill="none" stroke="${b.color}" stroke-width="12" stroke-dasharray="${len} ${C-len}" stroke-dashoffset="${-start}" />`;
+  }).join('');
+  return `<div style="display:flex;flex-direction:column;align-items:center;width:100%">
+    <div style="position:relative;width:170px;height:170px;margin:12px 0">
+      <svg viewBox="0 0 100 100" style="width:100%;height:100%;transform:rotate(-90deg)"><circle cx="50" cy="50" r="38" fill="none" stroke="#f1f5f9" stroke-width="12"/>${circles}</svg>
+      <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center"><strong style="font-size:24px;color:#0f172a">${total}</strong><span style="font-size:11px;color:#64748b">Total Kiosks</span></div>
     </div>
-  `;
+    <div class="status-pills-row" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:8px;width:100%;margin-top:16px">${buckets.map(b => `<div class="status-pill-item ${b.css}" data-kiosk-status="${b.key}"><span style="color:${b.color}">&#9679; ${b.label}</span><strong>${counts[b.key] || 0}</strong></div>`).join('')}</div>
+    <p class="helper-text" style="font-size:12px;margin:12px 0 0">Each kiosk is counted once. Offline includes kiosk connectivity and disconnected printers.</p>
+  </div>`;
 }
 
 function renderTopRevenueProjectsChart() {
@@ -11360,14 +11323,7 @@ function renderDashboard() {
   const alerts = adminOperationalAlerts();
   const canManage = kioskAdminCanManageSetup();
 
-  const paperAlerts = alerts.filter((alert) => alert.category === "paper").length;
-  const tonerAlerts = alerts.filter((alert) => alert.category === "toner").length;
-  const queueAlerts = alerts.filter((alert) => alert.category === "queue" || alert.category === "service").length;
-  const affectedKiosks = new Set(alerts.map((alert) => alert.kioskId).filter(Boolean)).size;
-  const totalKiosksCount = (state.adminData.kiosks || []).length;
-  const activeKiosksCount = (state.adminData.kiosks || []).filter((kiosk) => kiosk.status === "online").length;
-  const inactiveKiosksCount = Math.max(0, totalKiosksCount - activeKiosksCount);
-  const normalKiosksCount = Math.max(0, activeKiosksCount - affectedKiosks);
+  const statusCounts = kioskStatusDistribution(state.adminData.kiosks || [], alerts);
   const series = revenueSeries(7).map((item) => ({ label: item.label, value: item.amount }));
 
   return `
@@ -11408,13 +11364,7 @@ function renderDashboard() {
             <p>Live hardware alert and status breakdown across your assigned kiosks</p>
           </div>
         </div>
-        ${renderKioskStatusDonutChart({
-          total: totalKiosksCount,
-          normal: normalKiosksCount,
-          offline: inactiveKiosksCount,
-          paper: paperAlerts,
-          tonerQueue: tonerAlerts + queueAlerts
-        })}
+        ${renderKioskStatusDonutChart(statusCounts)}
       </div>
     </div>
 
