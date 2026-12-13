@@ -1947,6 +1947,7 @@ const state = {
   templateSearchQuery: "",
   templateSearchKeyboardActive: false,
   imageUploadBusy: false,
+  supportPhone: "+91 9359604384",
   configVersion: 0,
   configUpdatedAt: "",
   configPoller: null,
@@ -3268,7 +3269,16 @@ function storeClientBrand() {
   }
 }
 
+function isKioskSupportPhone(value) {
+  return typeof value === "string" && /^(?:\+91 \d{10}|\+[1-9]\d{7,14})$/.test(value);
+}
+
 function storeConfigMeta(config = {}) {
+  if (isKioskSupportPhone(config.supportPhone) && state.supportPhone !== config.supportPhone) {
+    state.supportPhone = config.supportPhone;
+    try { window.localStorage.setItem(kioskStorageKey("supportPhone"), state.supportPhone); } catch {}
+    document.querySelectorAll("[data-kiosk-support-phone]").forEach(node => { node.textContent = state.supportPhone; });
+  }
   state.configVersion = Number(config.version || state.configVersion || 0);
   state.configUpdatedAt = config.updatedAt || state.configUpdatedAt || "";
 
@@ -3287,6 +3297,10 @@ if (!isAdminEntry) {
   const assignment = readStoredKioskAssignment();
   if (assignment) state.kiosk = { ...state.kiosk, ...assignment };
 }
+try {
+  const cachedPhone = window.localStorage.getItem(kioskStorageKey("supportPhone"));
+  if (isKioskSupportPhone(cachedPhone)) state.supportPhone = cachedPhone;
+} catch {}
 state.configVersion = readStoredConfigVersion();
 statePricingBootstrap();
 if (DEMO_KIOSK_MODE) {
@@ -7397,7 +7411,7 @@ function renderFooterHelpCall() {
       <span class="kiosk-footer-help-icon">${uiIcon("headset", 30)}</span>
       <span class="kiosk-footer-help-copy">
         <small>Need Help? Call Us</small>
-        <strong>+91 9359604384</strong>
+        <strong data-kiosk-support-phone>${escapeHtml(state.supportPhone)}</strong>
       </span>
     </div>
   `;
@@ -7682,7 +7696,7 @@ function renderPrivacyPolicyPage() {
       updated: "For payment, refund, or kiosk support, contact us using the details below.",
       contactRows: [
         { icon: "mail", title: "Email", body: "admin@smartbuddy.co.in" },
-        { icon: "phone", title: "Phone", body: "+91 9359604384" },
+        { icon: "phone", title: "Phone", body: state.supportPhone },
         { icon: "pin", title: "Nashik Office", body: "Flat No.4A, Sayali Darshan -A-Wing.\nRadha Nagar, Makhamalabad Road,\nPanchavati, Nashik, Maharashtra-422003" },
         { icon: "pin", title: "Mumbai Office", body: "Flat No.C-03, The Maharashtra Chs Ltd.\nC Wing Ground Floor, Ambekar Nagar,\nG. D. Ambekar Mark, Parel Mumbai City,\nMaharashtra - 400012" },
         { icon: "pin", title: "Factory", body: "S-27, Near Emerson, Ambad MIDC,\nNashik, Maharashtra - 422010" }
@@ -7708,7 +7722,7 @@ function renderPrivacyPolicyPage() {
                 <span class="contact-icon" aria-hidden="true">${contactIcon(row.icon)}</span>
                 <span>
                   <h2>${escapeHtml(row.title)}</h2>
-                  <p>${escapeHtml(row.body).replace(/\n/g, "<br>")}</p>
+                  <p${row.icon === "phone" ? " data-kiosk-support-phone" : ""}>${escapeHtml(row.body).replace(/\n/g, "<br>")}</p>
                 </span>
               </section>
             `).join("")}

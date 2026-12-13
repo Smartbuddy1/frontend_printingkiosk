@@ -145,6 +145,7 @@ const state = {
   serviceKioskFocusId: "",
   navOpen: false,
   profileMenuOpen: false,
+  supportPhoneEditor: null,
   settingsModalOpen: false,
   settingsDraft: { username: "superadmin@printingkiosk.local", currentPassword: "", newPassword: "", confirmPassword: "" },
   settingsStatus: "",
@@ -1314,13 +1315,21 @@ function renderSettingsModal() {
   if (!state.settingsModalOpen) return "";
 
   return `
-    <div class="settings-modal-overlay" onclick="if (event.target === this) window.closeSuperAdminSettingsModal();" data-action="close-settings">
+    <div class="settings-modal-overlay" onclick="if (event.target === this) window.closeSuperAdminSettingsModal();">
       <div class="settings-modal-card">
         <div class="settings-modal-header">
           <h3 style="font-size: 19px; font-weight: 700; color: #0f172a; margin: 0; font-family: var(--font-sans, 'Inter', system-ui, sans-serif);">Account Settings</h3>
           <button type="button" class="ghost-button" onclick="window.closeSuperAdminSettingsModal();" data-action="close-settings" style="padding: 6px 12px; min-height: 32px; border-radius: 8px; font-size: 16px; cursor: pointer;">✕</button>
         </div>
         <div class="settings-modal-body">
+          <section aria-label="Kiosk support">
+            <label>Kiosk support mobile number
+              <input type="tel" maxlength="32" data-support-phone value="${escapeHtml(state.supportPhoneEditor.value)}" ${state.supportPhoneEditor.busy || !state.supportPhoneEditor.version ? "disabled" : ""}>
+            </label>
+            <p>Shown on all updated kiosks. Offline kiosks get changes when they reconnect.</p>
+            <button type="button" class="secondary-button" data-action="save-support-phone" ${state.supportPhoneEditor.busy || !state.supportPhoneEditor.version ? "disabled" : ""}>Update number</button>
+            <p role="status" class="save-note">${escapeHtml(state.supportPhoneEditor.status)}</p>
+          </section>
           ${state.settingsStatus ? `<div class="save-note">${escapeHtml(state.settingsStatus)}</div>` : ""}
           <div class="settings-grid" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px;">
             <label>
@@ -1343,7 +1352,7 @@ function renderSettingsModal() {
         </div>
         <div class="settings-modal-footer">
           <button type="button" class="secondary-button" onclick="window.closeSuperAdminSettingsModal();" data-action="close-settings">Cancel</button>
-          <button type="button" class="primary-button" onclick="window.saveSuperAdminSettingsModal();" data-action="save-settings">Save Changes</button>
+          <button type="button" class="primary-button" data-action="save-settings">Save Changes</button>
         </div>
       </div>
     </div>
@@ -6232,9 +6241,41 @@ async function handleClick(event) {
 
   if (button.dataset.action === "open-settings") {
     state.profileMenuOpen = false;
+    const config = state.snapshot?.config;
+    state.supportPhoneEditor = {
+      value: config?.supportPhone || "",
+      version: config?.supportPhone ? config.version : 0,
+      status: config?.supportPhone ? "" : "The support number is unavailable. Check the backend version and reopen Settings.",
+      busy: false
+    };
     state.settingsModalOpen = true;
     state.settingsStatus = "";
     render();
+    return;
+  }
+
+  if (button.dataset.action === "save-support-phone") {
+    const editor = state.supportPhoneEditor;
+    if (!editor?.version || editor.busy) return;
+    editor.busy = true;
+    editor.status = "Saving…";
+    render();
+    try {
+      const { config } = await fetchJson("/api/super-admin/support-phone", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", "X-Kiosk-Config-Version": String(editor.version) },
+        body: JSON.stringify({ supportPhone: editor.value })
+      });
+      if (state.snapshot && config.version >= state.snapshot.config.version) state.snapshot.config = config;
+      editor.version = config.version;
+      editor.value = config.supportPhone;
+      editor.status = "Support number saved.";
+    } catch (error) {
+      editor.status = error.message;
+    } finally {
+      editor.busy = false;
+      if (state.settingsModalOpen && editor === state.supportPhoneEditor) render();
+    }
     return;
   }
 
@@ -6551,6 +6592,11 @@ async function handleInput(event) {
     state.search = target.value;
     state.pagination = {};
     render();
+    return;
+  }
+
+  if (target.hasAttribute("data-support-phone")) {
+    state.supportPhoneEditor.value = target.value;
     return;
   }
 
