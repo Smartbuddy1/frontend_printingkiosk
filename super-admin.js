@@ -1372,11 +1372,11 @@ window.saveSuperAdminSettingsModal = function () {
 function superAdminOperationalAlerts() {
   const kiosks = data("kiosks");
   return kiosks
-    .flatMap(kioskPrinterHealthAlerts)
+    .flatMap(kiosk => kioskPrinterHealthAlerts(kiosk, { includeQueue: false }))
     .sort((a, b) => (Date.parse(b.lastUpdated || "") || 0) - (Date.parse(a.lastUpdated || "") || 0));
 }
 
-function kioskPrinterHealthAlerts(kiosk = {}) {
+function kioskPrinterHealthAlerts(kiosk = {}, { includeQueue = true } = {}) {
   const kioskId = kiosk.kioskId || "Kiosk";
   const printerHealth = kiosk.printerHealth && typeof kiosk.printerHealth === "object"
     ? kiosk.printerHealth
@@ -1417,7 +1417,7 @@ function kioskPrinterHealthAlerts(kiosk = {}) {
     else if (tonerLow) add("toner", "Toner low", "keep a replacement toner ready", "warn");
     if (printerHealth.outputBinFull) add("paper", "Output tray full", "remove printed pages from the output tray");
     if (printerHealth.serviceRequested) add("service", "Printer service required", printerHealth.errorMessage || "service intervention required");
-    if (queueError) add("queue", "Print queue blocked", printerHealth.errorMessage || "clear the Windows print queue");
+    if (includeQueue && queueError) add("queue", "Print queue blocked", printerHealth.errorMessage || "clear the Windows print queue");
   }
 
   // Only fall back to the generic "Kiosk Offline" alert when there is no specific
@@ -1443,7 +1443,7 @@ function kioskPrinterHealthAlerts(kiosk = {}) {
   // there's simply no printer plugged in at all, so paper/toner/door flags
   // are all "Unknown" rather than a concrete fault). Without this, that case
   // fell through to zero alerts and the kiosk looked fully healthy.
-  if (alerts.length === 0 && kiosk.printerReady === false) {
+  if (includeQueue && alerts.length === 0 && kiosk.printerReady === false) {
     return [{
       title: `${kioskId} - Printer Not Connected`,
       detail: `${kiosk.printerErrorMessage || "No printer is connected or ready on this kiosk."}`,
@@ -1514,7 +1514,7 @@ function renderKioskStatusDonutChart(counts = {}) {
     normal = 0,
     offline = 1,
     paper = 0,
-    tonerQueue = 0
+    tonerService = 0
   } = counts;
 
   const totalCalc = Math.max(1, total);
@@ -1524,7 +1524,7 @@ function renderKioskStatusDonutChart(counts = {}) {
     { label: "Normal", val: normal, color: "#10b981" },
     { label: "Offline", val: offline, color: "#ef4444" },
     { label: "Paper/Jam", val: paper, color: "#f59e0b" },
-    { label: "Toner/Queue", val: tonerQueue, color: "#3b82f6" }
+    { label: "Toner/Service", val: tonerService, color: "#3b82f6" }
   ].filter(s => s.val > 0);
 
   let currentOffset = 0;
@@ -1562,8 +1562,8 @@ function renderKioskStatusDonutChart(counts = {}) {
           <strong>${paper}</strong>
         </div>
         <div class="status-pill-item paper-low">
-          <span>● Toner/Queue</span>
-          <strong>${tonerQueue}</strong>
+          <span>● Toner/Service</span>
+          <strong>${tonerService}</strong>
         </div>
       </div>
     </div>
@@ -1695,28 +1695,33 @@ function renderRecentActivityList() {
   `;
 }
 
+function superAdminVisibleAlertLogs() {
+  return (data("alertLogs") || []).filter(log => {
+    const category = String(log.category || "").trim().toLowerCase();
+    // Some backend versions record a blocked print queue as a service alert.
+    return category !== "queue" &&
+      !(category === "service" && /(?:^| - )Print queue blocked$/i.test(log.title || ""));
+  });
+}
+
 function renderRecentMaintenanceLogsList() {
-  const alertLogs = data("alertLogs") || [];
+  const alertLogs = superAdminVisibleAlertLogs();
+  if (!alertLogs.length) return '<div class="empty-note">No recent maintenance alerts.</div>';
   // Real alert log records are { title, detail, status: "active"/"resolved",
   // createdAt, ... } - no "tech" or "date" field, so those always rendered
   // blank for real logs, and the badge below was hardcoded green "Fixed"
   // regardless of whether the alert was actually still active.
-  const sampleLogs = alertLogs.length ? [...alertLogs].reverse().slice(0, 4).map((log) => ({
+  const recentLogs = [...alertLogs].reverse().slice(0, 4).map((log) => ({
     title: log.title || "Kiosk Alert",
     tech: log.detail || "No additional detail recorded",
     date: formatDateTime(log.createdAt),
     status: log.status === "resolved" ? "Resolved" : "Active",
     resolved: log.status === "resolved"
-  })) : [
-    { title: "Kiosk-101 Paper Tray Refilled", tech: "By Admin - Paper: 500 Sheets Added", date: "7/10/2026", status: "Fixed", resolved: true },
-    { title: "Kiosk-102 Toner Replaced", tech: "By Tech - Black Cartridge 100%", date: "7/06/2026", status: "Fixed", resolved: true },
-    { title: "Kiosk-103 Paper Jam Cleared", tech: "By Tech - Roller Cleared", date: "6/25/2026", status: "Fixed", resolved: true },
-    { title: "Kiosk-101 Printer Diagnostic OK", tech: "By System - Self Test Passed", date: "6/20/2026", status: "Fixed", resolved: true }
-  ];
+  }));
 
   return `
     <div class="activity-list">
-      ${sampleLogs.map((log) => `
+      ${recentLogs.map((log) => `
         <div class="activity-item">
           <div class="activity-icon blue">
             ${uiIcon('system', 18)}
@@ -1779,7 +1784,7 @@ function renderDashboard() {
   const activeKiosksCount = summary.activeKiosks || 0;
   const totalKiosksCount = summary.kiosks || 1;
   const inactiveKiosksCount = Math.max(0, totalKiosksCount - activeKiosksCount);
-  const queueAlerts = alerts.filter((alert) => alert.category === "queue" || alert.category === "service").length;
+  const serviceAlerts = alerts.filter((alert) => alert.category === "service").length;
   const normalKiosksCount = Math.max(0, activeKiosksCount - affectedKiosks);
 
   return `
@@ -1869,7 +1874,7 @@ function renderDashboard() {
           normal: normalKiosksCount,
           offline: inactiveKiosksCount,
           paper: paperAlerts,
-          tonerQueue: tonerAlerts + queueAlerts
+          tonerService: tonerAlerts + serviceAlerts
         })}
       </div>
     </div>
@@ -1905,8 +1910,6 @@ function renderAlerts() {
   const affectedKiosks = new Set(alerts.map((alert) => alert.kioskId).filter(Boolean)).size;
   const paperAlerts = alerts.filter((alert) => alert.category === "paper").length;
   const tonerAlerts = alerts.filter((alert) => alert.category === "toner").length;
-  const queueAlerts = alerts.filter((alert) => alert.category === "queue").length;
-  const serviceAlerts = alerts.filter((alert) => alert.category === "service").length;
 
   return `
     ${renderHeader("Alert Center", "Real-time printer hardware diagnostics, paper level, toner status & network alerts.")}
@@ -2011,8 +2014,7 @@ function renderAlerts() {
           <div style="width: 52px; height: 52px; border-radius: 16px; background: linear-gradient(135deg, #10b981, #059669); color: white; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 14px; box-shadow: 0 4px 14px rgba(16, 185, 129, 0.3);">
             ${uiIcon("check", 26)}
           </div>
-          <h4 style="font-size: 18px; font-weight: 800; color: #064e3b; margin: 0 0 6px 0; font-family: var(--font-serif, 'Playfair Display', Georgia, serif);">All Systems Operating Normally</h4>
-          <p style="font-size: 14px; color: #15803d; margin: 0; font-weight: 500;">Paper level, toner cartridges, print queue, and kiosk network connectivity are completely healthy.</p>
+          <h4 style="font-size: 18px; font-weight: 800; color: #064e3b; margin: 0 0 6px 0; font-family: var(--font-serif, 'Playfair Display', Georgia, serif);">No active alerts</h4>
         </div>
       `}
     </div>
@@ -2022,7 +2024,7 @@ function renderAlerts() {
 }
 
 function superAdminAllAlertRecords() {
-  const persistedLogs = data("alertLogs") || [];
+  const persistedLogs = superAdminVisibleAlertLogs();
   const liveAlerts = superAdminOperationalAlerts().map((alert, idx) => ({
     id: alert.id || `LIVE-${alert.kioskId || 'KIOSK'}-${idx}`,
     kioskId: alert.kioskId || "Unknown",
@@ -2078,9 +2080,8 @@ function filteredAlertLogs() {
       if (target === "paper" && !cat.includes("paper") && !cat.includes("jam")) return false;
       else if (target === "toner" && !cat.includes("toner")) return false;
       else if (target === "network" && !cat.includes("network") && !cat.includes("offline")) return false;
-      else if (target === "queue" && !cat.includes("queue")) return false;
       else if (target === "service" && !cat.includes("service")) return false;
-      else if (target !== "paper" && target !== "toner" && target !== "network" && target !== "queue" && target !== "service" && !cat.includes(target)) return false;
+      else if (target !== "paper" && target !== "toner" && target !== "network" && target !== "service" && !cat.includes(target)) return false;
     }
     if (filter.status && filter.status !== "all") {
       const isResolved = log.status === "resolved";
@@ -2274,7 +2275,6 @@ function renderAlertLogsTable() {
           <option value="paper" ${filter.category === "paper" ? "selected" : ""}>Paper / Jam</option>
           <option value="toner" ${filter.category === "toner" ? "selected" : ""}>Toner Level</option>
           <option value="network" ${filter.category === "network" ? "selected" : ""}>Network / Offline</option>
-          <option value="queue" ${filter.category === "queue" ? "selected" : ""}>Queue Status</option>
           <option value="service" ${filter.category === "service" ? "selected" : ""}>Service Required</option>
         </select>
 
