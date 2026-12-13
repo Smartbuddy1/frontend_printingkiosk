@@ -62,3 +62,12 @@ test("concurrent hardware and offline alerts survive queue suppression, includin
   await admin.window.downloadAlertsReportPDF();
   assert.deepEqual(Array.from(rows, row => row[3]).sort(), ["Paper empty", "Paper jam detected", "Printer Offline"].map(title => kioskId + " - " + title));
 });
+
+test("Super Admin dashboard shows revenue charts and recent logs without the kiosk status chart", () => {
+  const admin = openAdmin({ status: "online", printerHealth: { queueError: true } });
+  const dashboard = admin.renderDashboard();
+  assert.doesNotMatch(dashboard, /Kiosk Alert & Status Distribution|Toner\/Service|Toner\/Queue/);
+  assert.match(dashboard, /7-Day Daily Revenue/);
+  assert.match(dashboard, /Top Revenue Projects/);
+  assert.match(dashboard, /Recent Logs/);
+});

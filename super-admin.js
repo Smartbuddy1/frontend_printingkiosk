@@ -1508,68 +1508,6 @@ function render7DayRevenueChart(series = []) {
   `;
 }
 
-function renderKioskStatusDonutChart(counts = {}) {
-  const {
-    total = 1,
-    normal = 0,
-    offline = 1,
-    paper = 0,
-    tonerService = 0
-  } = counts;
-
-  const totalCalc = Math.max(1, total);
-  const C = 238.76;
-
-  const segments = [
-    { label: "Normal", val: normal, color: "#10b981" },
-    { label: "Offline", val: offline, color: "#ef4444" },
-    { label: "Paper/Jam", val: paper, color: "#f59e0b" },
-    { label: "Toner/Service", val: tonerService, color: "#3b82f6" }
-  ].filter(s => s.val > 0);
-
-  let currentOffset = 0;
-  const circlesHTML = segments.length ? segments.map(seg => {
-    const len = (seg.val / totalCalc) * C;
-    const dashArray = `${len} ${C - len}`;
-    const dashOffset = -currentOffset;
-    currentOffset += len;
-    return `<circle cx="50" cy="50" r="38" fill="none" stroke="${seg.color}" stroke-width="12" stroke-dasharray="${dashArray}" stroke-dashoffset="${dashOffset}" />`;
-  }).join("") : `<circle cx="50" cy="50" r="38" fill="none" stroke="#e2e8f0" stroke-width="12" />`;
-
-  return `
-    <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%;">
-      <div style="position: relative; width: 170px; height: 170px; margin: 12px 0;">
-        <svg viewBox="0 0 100 100" style="width: 100%; height: 100%; transform: rotate(-90deg);">
-          <circle cx="50" cy="50" r="38" fill="none" stroke="#f1f5f9" stroke-width="12" />
-          ${circlesHTML}
-        </svg>
-        <div style="position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;">
-          <strong style="font-size: 24px; font-weight: 800; color: #0f172a; line-height: 1;">${total}</strong>
-          <span style="font-size: 11px; color: #64748b; font-weight: 600; margin-top: 3px;">Total Kiosks</span>
-        </div>
-      </div>
-      <div class="status-pills-row" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; width: 100%; margin-top: 16px;">
-        <div class="status-pill-item active">
-          <span>● Normal</span>
-          <strong>${normal}</strong>
-        </div>
-        <div class="status-pill-item inactive">
-          <span>● Offline</span>
-          <strong>${offline}</strong>
-        </div>
-        <div class="status-pill-item maint">
-          <span>● Paper/Jam</span>
-          <strong>${paper}</strong>
-        </div>
-        <div class="status-pill-item paper-low">
-          <span>● Toner/Service</span>
-          <strong>${tonerService}</strong>
-        </div>
-      </div>
-    </div>
-  `;
-}
-
 function renderTopRevenueProjectsChart(projects = []) {
   const dbProjects = data("projects") || [];
   const dbJobs = data("jobs") || [];
@@ -1775,17 +1713,7 @@ function renderPaperTonerAlertsCard(alerts = []) {
 
 function renderDashboard() {
   const summary = state.snapshot?.summary || {};
-  const alerts = superAdminOperationalAlerts();
-  const affectedKiosks = new Set(alerts.map((alert) => alert.kioskId).filter(Boolean)).size;
-  const paperAlerts = alerts.filter((alert) => alert.category === "paper").length;
-  const tonerAlerts = alerts.filter((alert) => alert.category === "toner").length;
   const series = buildRevenueSeries(summary, 7);
-
-  const activeKiosksCount = summary.activeKiosks || 0;
-  const totalKiosksCount = summary.kiosks || 1;
-  const inactiveKiosksCount = Math.max(0, totalKiosksCount - activeKiosksCount);
-  const serviceAlerts = alerts.filter((alert) => alert.category === "service").length;
-  const normalKiosksCount = Math.max(0, activeKiosksCount - affectedKiosks);
 
   return `
     ${renderHeader("Dashboard", "Hello Admin, here is your system overview.")}
@@ -1850,7 +1778,6 @@ function renderDashboard() {
       </div>
     </div>
 
-    <!-- Row 1: 7-Day Revenue Chart & Kiosk Status Donut Chart -->
     <div class="dashboard-two-col">
       <div class="module-card">
         <div class="dashboard-card-header">
@@ -1865,42 +1792,23 @@ function renderDashboard() {
       <div class="module-card">
         <div class="dashboard-card-header">
           <div>
-            <h2>Kiosk Alert & Status Distribution</h2>
-            <p>Live hardware alert and status breakdown across all printing kiosks</p>
-          </div>
-        </div>
-        ${renderKioskStatusDonutChart({
-          total: totalKiosksCount,
-          normal: normalKiosksCount,
-          offline: inactiveKiosksCount,
-          paper: paperAlerts,
-          tonerService: tonerAlerts + serviceAlerts
-        })}
-      </div>
-    </div>
-
-    <!-- Row 2: Top Revenue Projects & Recent Logs -->
-    <div class="dashboard-two-col">
-      <div class="module-card">
-        <div class="dashboard-card-header">
-          <div>
             <h2>Top Revenue Projects</h2>
             <p>Project-wise printing revenue breakdown</p>
           </div>
         </div>
         ${renderTopRevenueProjectsChart(data("projects"))}
       </div>
+    </div>
 
-      <div class="module-card">
-        <div class="dashboard-card-header">
-          <div>
-            <h2>Recent Logs</h2>
-            <p>Maintenance and hardware log updates</p>
-          </div>
-          <button class="dashboard-card-action" data-page="alerts">View All</button>
+    <div class="module-card">
+      <div class="dashboard-card-header">
+        <div>
+          <h2>Recent Logs</h2>
+          <p>Maintenance and hardware log updates</p>
         </div>
-        ${renderRecentMaintenanceLogsList()}
+        <button class="dashboard-card-action" data-page="alerts">View All</button>
       </div>
+      ${renderRecentMaintenanceLogsList()}
     </div>
   `;
 }
